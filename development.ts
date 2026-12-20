@@ -92,8 +92,8 @@ loggify.flush('dev');
 loggify.console(`NoLog`, 'heartPurple', { grafanaLoki: {} });
 
 function myFunction(): void {
-    loggify.console(`This is a log from inside the function`, 'create', { callerInformation: { overwriteCallerStackLevel: 0 } });
-    loggify.console(`For this log the function information has been hidden`, 'info', { callerInformation: { overwriteCallerStackLevel: 0, hideFunctionInfo: true } });
+    loggify.console(`This is a log from inside the function`, 'create', { callerInformation: { overwriteCallerStackLevel: 3 } });
+    loggify.console(`For this log the function information has been hidden`, 'info', { callerInformation: { overwriteCallerStackLevel: 3, hideFunctionInfo: true } });
 }
 myFunction();
 loggify.console(`Thank you for chosing Loggify [emoji:smiley]      [[ansi:cyan]logTypeBadge:[ansi:reset] [ansi:orange]"emoji"[ansi:reset]]`, 'success');

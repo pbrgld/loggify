@@ -4,7 +4,8 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=flat-square&logo=typescript)
 ![license](https://img.shields.io/npm/l/@pbrgld/loggify?style=flat-square)
 ![Bun.js](https://img.shields.io/badge/Bun.js-✓-black?style=flat-square&logo=bun)
-![Node >=18](https://img.shields.io/badge/node-%3E=18.0.0-green?logo=node.js&style=flat-square)
+![Node >=22](https://img.shields.io/badge/node-%3E=22.0.0-green?logo=node.js&style=flat-square)
+[![CI](https://github.com/pbrgld/loggify/actions/workflows/ci.yml/badge.svg)](https://github.com/pbrgld/loggify/actions/workflows/ci.yml)
 ![npm (scoped)](https://img.shields.io/npm/v/@pbrgld/loggify?style=flat-square)
 ![npm downloads](https://img.shields.io/npm/dt/@pbrgld/loggify?style=flat-square)
 ![Made with love](https://img.shields.io/badge/made%20with-%E2%9D%A4-red?style=flat-square)
@@ -37,7 +38,7 @@ Designed for developers who want more expressive and structured logs without sac
 - 🕒 **Customizable timestamps** – add or remove as needed
 - 😎 **Emoji-based or text-based tags** – switch as you like
 - 🔌 **Native Grafana Loki Support** - go beyond console logging and push your logs to GrafanaLoki
-- 🔧 **Built to play nicely with Bun.js** – but works with Node.js too!
+- 🔧 **Built natively for Bun (>= 1.5)** – uses Bun's native APIs (`Bun.inspect`, `Bun.stringWidth`, `Bun.stripANSI`, `Bun.randomUUIDv7`). On Node.js (>= 22) Loggify detects the runtime and activates a compatibility mode with Node.js fallbacks – same API, same output.
 
 ## ⚙️ Installation
 
@@ -285,7 +286,7 @@ loggify.console("Full", "circleBlue", { logLevel: "full" });
 
 ![Output: context based logging](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/assignedLogLevels.png)
 
-> ⚠️ **Note:** When not explicitly setting a log level within the console options, by default the log message will be assigned to **full**
+> ⚠️ **Note:** When not explicitly setting a log level within the console options, the level follows the log type: `error` is assigned to **off** (always logged), `warn`/`warning` to **minimal**, every other type to **full**. So with `logLevel: "minimal"` in production you still see all warnings and errors.
 
 ### Context logging example
 
@@ -381,7 +382,11 @@ In order to enable the GrafanaLoki integration, simply pass some data in the con
 
 - hostname (alternatively can also be IP address)
 - port (default: 3100)
-- isSecure (true should be used for HTTPS connections)
+- isSecure (default: the scheme given in hostname, otherwise **HTTPS**; set `false` explicitly for plain HTTP – Loggify warns when credentials would be sent unencrypted)
+- path (optional path prefix, e.g. behind a reverse proxy)
+- timeoutMs (request timeout, default: 5000)
+- maxLineBytes (longer lines are shortened and stay valid JSON, default: 262144 = Loki's default limit)
+- batch (`size` default 500 lines per request, `maxBytes` default 1 MiB per request, `intervalMs` default 1000, `maxQueue` default 10000)
 - auth
   - type (can be none, basic or bearer)
   - user (used for basic auth)
@@ -399,6 +404,19 @@ In order to enable the GrafanaLoki integration, simply pass some data in the con
 
 Just to make the information sort of complete, to `grafanaLoki` object on console method within `LogConsoleOptions`, you can of course overwrite the level by using `levelOverwrite` and add additional labels on the detailed level or overwrite globally defined labels by using the `labels` object.
 
+> ⚡ **Batching & retry:** Log lines are not sent one by one. They are queued and pushed in batches (one HTTP request per batch, one request at a time, with timeout). Network errors, timeouts, 429 and 5xx are retried with exponential backoff (1 s up to 30 s), so Loki may start after your application or restart while it runs. The connection test at startup is informational only. Label names are normalized to valid Loki names; a line without labels gets `service_name="loggify"`. Queued lines are sent automatically when the process ends on its own. `loggify.grafanaLokiStatus` shows the connection state, queued and dropped lines.
+
+> 🛑 **Shutdown:** On `process.exit()` or a signal (SIGTERM in Docker/Kubernetes) call `await loggify.close()` first. It renders open contexts, writes pending output and sends all queued Loki lines:
+>
+> ```ts
+> process.on("SIGTERM", async () => {
+>   await loggify.close();
+>   process.exit(0);
+> });
+> ```
+
+> 🏷️ **Context ID:** The context ID is written into the JSON log line (`contextId`), not as a label: unique IDs as labels would create one stream per context and overload Loki. Query it with `{app="myApp"} | json | contextId="..."`.
+
 ### Caller information handling
 
 When working with bigger projects or guest working in bogger projects that you are not familar with, especially when there is a lot of asynchronus code, the caller information becomes quite handy, because it shows you from which file and line in code the output has been initiated from - also the function name helps to clearly identify its origin.
@@ -407,17 +425,39 @@ When working with bigger projects or guest working in bogger projects that you a
 
 Depending on your setup, it may be required that you on log detail level overwrite the parent or default caller stack level. For instance you initiate the loggify instance in a top code file and export the instance to use it in child files, you may want to use anoter call stack level to extract the informatation from where the loggify.console() method has been invoked. With the overwriteCallerStackLevel you can influence the information individually for each individual call of loggify.console().
 
+The level counts the stack frames: `1` = Loggify's caller lookup, `2` = `console()`, `3` = the code that called `console()` (default). When you call Loggify through your own wrapper function, add one level per wrapper:
+
 ```ts
-loggify.console(`This is a log from inside the function`, "create", {
-  callerInformation: { overwriteCallerStackLevel: 0 },
-});
+function log(message: string) {
+  loggify.console(message, "info", {
+    callerInformation: { overwriteCallerStackLevel: 4 },
+  });
+}
 ```
+
+> 🧠 **Note:** Bun (JavaScriptCore) removes wrapper frames of calls in tail position (`return loggify.console(...)` or an arrow function with expression body). Use a block body in wrappers to keep the frame.
 
 ![Output: Caller Information](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/caseCallerInformation.png)
 
 > 🧠 **Note:** Hide function
 >
 > Don't want to print the function? - When ever within the callstack a function is identified, by default the information is printed on in the log as part of the caller information. If for what reason ever you do not want to print this information, use `hideFunctionInfo: true` to hide it.
+
+### Output, limits and security
+
+- **Output:** log lines of one tick (max. 64 KB) are written with one synchronous write at the end of the tick. Nothing is lost on `process.exit()`, a slow reader slows the logger down instead of filling the memory, and a closed reader (`app | head`, EPIPE) never crashes the application. If you mix Loggify with `console.log()` and need the exact order, use `new Loggify({ syncOutput: true })`.
+- **Colors:** automatic – ANSI colors only when stdout is a terminal; `NO_COLOR` disables them, `FORCE_COLOR` forces them, `colors: true | false` overrides. Log files and container logs stay free of escape codes.
+- **Context limits:** `contextLimits: { maxContexts: 1000, maxLogsPerContext: 10000, maxCharsPerContext: 1048576 }` (defaults) protect the memory when contexts are never flushed. The oldest context is flushed automatically; lines above the limit are counted and reported at flush. Loki lines of a context are sent when the context is flushed and dropped when it is discarded.
+- **Objects:** rendered up to `objectDepth` levels (default: 10), arrays up to 100 items. Getters are never executed; circular references, `BigInt`, errors and `toJSON()` are handled. `logObjectSize: false` hides the size line and saves one serialization. Loggify never throws.
+- **Terminal injection:** control characters in messages, badge labels and context titles are neutralized (only color/style codes are kept). Line breaks inside a message are indented, so they cannot forge a new log line.
+
+### Development
+
+```bash
+bun run typecheck   # TypeScript 7
+bun test            # unit and end-to-end tests
+bun run test:e2e    # builds dist/ and runs the end-to-end tests on Bun and Node.js
+```
 
 ## 🧭 Project Philosophy & Community Focus
 
@@ -482,6 +522,16 @@ The following improvements are planned to make Loggify even more powerful and fl
   - Makes Context Logging blocks more structured and readable
   - Improves debugging by clearly separating execution phases or issue boundaries
   - Great for start/end markers, alerts, or build steps in CI/CD
+
+## 🧰 Helpers
+
+Some helpers are exported as functions:
+
+```ts
+import Loggify, { formatDuration, safeStringify, stringWidth, stripAnsi } from "@pbrgld/loggify";
+```
+
+> ⚠️ **Deprecated (removed in 1.0.0):** the option names `loglevel` (now `logLevel`) and `defaultCallerCallStackLevel` (now `callerStackLevel`), the class methods `logInit`, `getCallerLocation`, `flattenObject`, `replaceAnsi`, `stripAnsi`, `replaceEmojis`, `padEndAnsiSafe`, `stringWidth`, `getLocalDateString`, `getLocalTimeString`, `formatDuration`, `getObjectSize`, `splitTextByNewLineLength`, `safeStringify` and `grafanaLokiAuthorizationHeader`, and the `GrafanaLoki` fields `connection` and `serverInfo` (use `loggify.grafanaLokiStatus`). They still work and print a `DeprecationWarning` once.
 
 ## 📄 Changelog
 
