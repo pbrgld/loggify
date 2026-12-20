@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { spyOn } from 'bun:test';
 import Loggify, { Loggify as NamedLoggify, formatDuration, safeStringify, stringWidth, stripAnsi } from '../../index.js';
 import type { ConstructorOptions } from '../../index.js';
 
@@ -127,16 +126,23 @@ describe('security', () => {
         expect([...ids][0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     });
 
-    test('flattenObject (deprecated) does not execute getters', () => {
-        const { logger } = capture();
-        let called = false;
-        const obj = { get secret() { called = true; return 1; }, plain: 2 };
-        expect(logger.flattenObject(obj)).toEqual({ secret: '[Getter]', plain: 2 });
-        expect(called).toBe(false);
-    });
 });
 
 describe('objects', () => {
+    test('getters of logged objects are not executed', () => {
+        const { logger } = capture();
+        let called = false;
+        logger.console('getter', 'info', undefined, { get secret() { called = true; return 1; }, plain: 2 });
+        expect(called).toBe(false);
+    });
+
+    test('the deprecated helper methods are removed from the class', () => {
+        const { logger } = capture();
+        for (const name of ['logInit', 'getCallerLocation', 'flattenObject', 'replaceAnsi', 'stripAnsi', 'replaceEmojis', 'padEndAnsiSafe', 'stringWidth', 'getLocalDateString', 'getLocalTimeString', 'formatDuration', 'getObjectSize', 'splitTextByNewLineLength', 'safeStringify', 'grafanaLokiAuthorizationHeader']) {
+            expect((logger as unknown as Record<string, unknown>)[name]).toBeUndefined();
+        }
+    });
+
     test('circular objects and BigInt do not throw', () => {
         const { logger, text } = capture();
         const obj: Record<string, unknown> = { n: 1n };
@@ -152,10 +158,6 @@ describe('objects', () => {
         expect(text()).not.toContain('d:');
     });
 
-    test('getObjectSize (deprecated) reports bytes below 1 KB', () => {
-        const { logger } = capture();
-        expect(logger.getObjectSize({ a: 1 }).size).toMatch(/Bytes$/);
-    });
 });
 
 describe('contexts', () => {
@@ -286,31 +288,12 @@ describe('API', () => {
         expect(safeStringify({ a: 1n }, 0)).toBe('{"a":"1n"}');
     });
 
-    test('callerStackLevel replaces defaultCallerCallStackLevel', () => {
+    test('callerStackLevel sets the default caller level', () => {
         const { logger, text } = capture({ logCallerInformation: true, callerStackLevel: 0 });
         logger.console('x', 'info');
         expect(text()).toContain('Caller unknown!');
     });
 
-    test('deprecated names keep working and warn once', () => {
-        const warn = spyOn(process, 'emitWarning').mockImplementation(() => {});
-        const { logger } = capture({ loglevel: 'minimal', defaultCallerCallStackLevel: 4 });
-        expect(logger.currentLogLevel).toBe('minimal');
-        expect(logger.stripAnsi('\x1b[31mx')).toBe('x');
-        expect(logger.stripAnsi('\x1b[31my')).toBe('y');
-        const messages = warn.mock.calls.map((call) => String(call[0]));
-        expect(messages.filter((m) => m.includes('stripAnsi()'))).toHaveLength(1);
-        warn.mockRestore();
-    });
-
-    test('getCallerLocation (deprecated) resolves the same level as before', () => {
-        const { logger } = capture();
-        function caller() {
-            const location = logger.getCallerLocation(2);
-            return location;
-        }
-        expect(caller()?.function).toBe('caller');
-    });
 });
 
 describe('colors', () => {
@@ -342,12 +325,6 @@ describe('robustness', () => {
         logger.console('m', 'info', { context: { id: 't', title: 'T\nFORGED LINE' } });
         logger.flush('t');
         expect(text().split('\n').some((line) => line.startsWith('FORGED'))).toBe(false);
-    });
-
-    test('logInit (deprecated) called by the user shows the caller', () => {
-        const { logger, text } = capture({ logCallerInformation: true });
-        logger.logInit();
-        expect(text()).not.toContain('Caller unknown');
     });
 
     test('bidi overrides in object values are removed', () => {

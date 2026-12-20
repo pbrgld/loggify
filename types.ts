@@ -67,8 +67,6 @@ export interface LogConsoleOptions {
         readonly start?: number;
         /** End time of the context (performance.now()); default: time of the latest log of the context */
         readonly end?: number;
-        /** @deprecated Has no effect; will be removed in 1.0.0 */
-        readonly logs?: Array<string>;
     }
 
     // Metrics
@@ -124,15 +122,11 @@ export interface ConstructorOptions {
     initSilent?: boolean;
     /** Verbosity of the instance (default: 'full') */
     logLevel?: LogLevel;
-    /** @deprecated Use logLevel; will be removed in 1.0.0 */
-    loglevel?: LogLevel;
     logTypeBadge?: LogTypeBadge;
     logTimestamp?: LogTimestampOptions;
     logCallerInformation?: boolean;
     /** Stack level of the caller shown in the caller information (default: 3 = the code calling console()) */
     callerStackLevel?: number;
-    /** @deprecated Use callerStackLevel; will be removed in 1.0.0 */
-    defaultCallerCallStackLevel?: number;
     logMemoryUsage?: boolean;
     grafanaLoki?: GrafanaLoki;
     /**
@@ -208,21 +202,6 @@ export interface GrafanaLoki {
         user?: string;
         pass?: string;
         bearerToken?: string;
-    }
-    /** @deprecated State, not configuration: has no effect. Use loggify.grafanaLokiStatus; will be removed in 1.0.0 */
-    connection?: {
-        status?: ConnectionStatus;
-        message?: string;
-    }
-    /** @deprecated State, not configuration: has no effect. Use loggify.grafanaLokiStatus; will be removed in 1.0.0 */
-    serverInfo?: {
-        connectionTested?: boolean;
-        version?: string;
-        revision?: string;
-        branch?: string;
-        buildUser?: string;
-        buildDate?: string;
-        goVersion?: string;
     }
     logTypeMapping?: LogTypeMapping;
 }

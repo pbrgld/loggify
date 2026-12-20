@@ -216,6 +216,14 @@ describe('size and serialization', () => {
         expect(sanitizeInline('a\nb\tc')).toBe('a b c');
     });
 
+    test('safeStringify never executes getters', () => {
+        let called = false;
+        const obj = { a: 1, get secret() { called = true; return 'x'; }, nested: { get deep() { called = true; return 2; }, b: 2 } };
+        expect(safeStringify(obj, 0)).toBe('{"a":1,"secret":"[Getter]","nested":{"deep":"[Getter]","b":2}}');
+        expect(called).toBe(false);
+        expect(safeStringify({ get x() { return 1; }, y: 2, get z() { return 3; } }, 0)).toBe('{"x":"[Getter]","y":2,"z":"[Getter]"}');
+    });
+
     test('safeStringify never throws', () => {
         const evil = { toJSON() { throw new Error('nope'); } };
         expect(safeStringify(evil)).toBe('"[Unserializable]"');
