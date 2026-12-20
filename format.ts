@@ -270,11 +270,25 @@ export function sizeOf(serialized: string): ObjectSizeResponse {
     return { size, bytes, chars: serialized.length };
 }
 
+/** Returns a copy in which own enumerable getters are replaced by "[Getter]", or the object itself when it has none */
+function withoutGetters(obj: Record<string, unknown>): Record<string, unknown> {
+    const keys = Object.keys(obj);
+    const isAccessor = (key: string) => {
+        const descriptor = Object.getOwnPropertyDescriptor(obj, key);
+        return Boolean(descriptor?.get || descriptor?.set);
+    };
+    if (!keys.some(isAccessor)) return obj;
+    const copy: Record<string, unknown> = {};
+    for (const key of keys) copy[key] = isAccessor(key) ? '[Getter]' : obj[key];
+    return copy;
+}
+
 /**
  * Safe version of JSON.stringify(); never throws and always returns valid JSON. Circular references become
  * "[Circular]", BigInt values become strings (e.g. "1n"), functions become "[Function: name]" (their source is never
- * included), errors are serialized with name, message and stack, values without a JSON representation become null
- * and values that cannot be serialized become "[Unserializable]".
+ * included), getters are never executed (they become "[Getter]"), errors are serialized with name, message and
+ * stack, values without a JSON representation become null and values that cannot be serialized become
+ * "[Unserializable]".
  */
 export function safeStringify(value: unknown, space: number = 2): string {
     const ancestors: unknown[] = [];
@@ -295,6 +309,15 @@ export function safeStringify(value: unknown, space: number = 2): string {
                 if ('cause' in val) error.cause = val.cause;
                 ancestors.push(error);
                 return error;
+            }
+
+            // JSON.stringify would execute getters: replace accessor properties before their values are read
+            if (!Array.isArray(val)) {
+                const copy = withoutGetters(val as Record<string, unknown>);
+                if (copy !== val) {
+                    ancestors.push(copy);
+                    return copy;
+                }
             }
             return val;
         }, space);

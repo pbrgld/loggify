@@ -9,32 +9,18 @@ import { ansiCodes } from './ansi.js';
 import { emojis } from './emojis.js';
 import {
     RESET, ansiOf, closeStyle, formatDate, formatDuration, formatTime, indentContinuation, padEndAnsiSafe, renderMarkup,
-    replaceAnsi, replaceEmojis, safeStringify, sanitize, sanitizeInline, sizeOf, truncateUtf8, wrapAnsi,
+    replaceAnsi, safeStringify, sanitize, sanitizeInline, sizeOf, truncateUtf8, wrapAnsi,
 } from './format.js';
-import { GrafanaLokiClient, buildLokiAuthorization } from './loki.js';
-import { compatibilityMode, detectColors, getStdoutSink, inspect, randomId, runtime, runtimeVersion, stripAnsi, stringWidth, writeStderr, type Sink } from './runtime.js';
+import { GrafanaLokiClient } from './loki.js';
+import { compatibilityMode, detectColors, getStdoutSink, inspect, randomId, runtime, runtimeVersion, stripAnsi, writeStderr, type Sink } from './runtime.js';
 import type {
     BannerContent, BannerOptions, ConstructorOptions, ContextMode, FlushOptions, GrafanaLoki, GrafanaLokiEntry,
-    GrafanaLokiLabels, LogConsoleOptions, LogLevel, LogType, LogTypeBadge, ObjectSizeResponse,
+    GrafanaLokiLabels, LogConsoleOptions, LogLevel, LogType, LogTypeBadge,
 } from './types.js';
 
 export type * from './types.js';
 export { formatDuration, safeStringify } from './format.js';
 export { stringWidth, stripAnsi } from './runtime.js';
-
-/** Names that already printed their deprecation warning */
-const deprecationsWarned = new Set<string>();
-
-/** Prints a deprecation warning once per name (stderr, via process.emitWarning) */
-function deprecate(name: string, hint: string): void {
-    if (deprecationsWarned.has(name)) return;
-    deprecationsWarned.add(name);
-    try {
-        process.emitWarning(`Loggify: ${name} is deprecated and will be removed in 1.0.0. ${hint}`, { type: 'DeprecationWarning', code: 'LOGGIFY_DEPRECATED' });
-    } catch {
-        // warnings must never break logging
-    }
-}
 
 /** Default line level per log type: errors are always shown, warnings from "minimal", everything else at "full" */
 function defaultLineLevel(type: LogType | undefined): number {
@@ -120,16 +106,12 @@ export class Loggify {
      */
     constructor(options?: ConstructorOptions) {
         // Init/set class
-        if (options?.loglevel !== undefined) deprecate('Option "loglevel"', 'Use "logLevel".');
-        const logLevel = options?.logLevel ?? options?.loglevel;
-        if (logLevel && Object.hasOwn(LEVEL_RANK, logLevel)) this.logLevel = logLevel;
+        if (options?.logLevel && Object.hasOwn(LEVEL_RANK, options.logLevel)) this.logLevel = options.logLevel;
         if (typeof options?.logTypeBadge === 'string') this.logTypeBadge = options.logTypeBadge;
         if (typeof options?.logTimestamp?.enabled === 'boolean') this.logTimestamp = options.logTimestamp.enabled;
         if (typeof options?.logTimestamp?.mode === 'string') this.logTimestampType = options.logTimestamp.mode;
         if (typeof options?.logCallerInformation === 'boolean') this.logCallerInformation = options.logCallerInformation;
-        if (options?.defaultCallerCallStackLevel !== undefined) deprecate('Option "defaultCallerCallStackLevel"', 'Use "callerStackLevel".');
-        const callerStackLevel = options?.callerStackLevel ?? options?.defaultCallerCallStackLevel;
-        if (Number.isInteger(callerStackLevel) && callerStackLevel! >= 0) this.logCallerCallStackLevel = callerStackLevel!;
+        if (Number.isInteger(options?.callerStackLevel) && options!.callerStackLevel! >= 0) this.logCallerCallStackLevel = options!.callerStackLevel!;
         if (typeof options?.logMemoryUsage === 'boolean') this.logMemory = options.logMemoryUsage;
         if (typeof options?.syncOutput === 'boolean') this.syncOutput = options.syncOutput;
         if (Number.isInteger(options?.objectDepth) && options!.objectDepth! >= 0) this.objectDepth = options!.objectDepth!;
@@ -150,14 +132,7 @@ export class Loggify {
         }
     }
 
-    /** Logs the current initialization and setup of Loggify */
-    /** @deprecated Will be removed in 1.0.0; the init block is printed by the constructor (initSilent: false) */
-    logInit() {
-        deprecate('logInit()', 'The init block is printed by the constructor (initSilent: false).');
-        this.printInit();
-    }
-
-    /** Renders the init block; called from the constructor or logInit(), both one stack level above */
+    /** Logs the current initialization and setup of Loggify; called from the constructor */
     private printInit() {
         const opts: LogConsoleOptions = { logLevel: 'off', callerInformation: { overwriteCallerStackLevel: this.logCallerCallStackLevel + 2 }, grafanaLoki: { doNotPush: true } };
         this.console(`╭ Loggify (@pbrgld/loggify) loaded [ansi:reset]`, `init`, opts);
@@ -214,16 +189,6 @@ export class Loggify {
         this.loki = new GrafanaLokiClient(options, (message, type, level) => {
             this.console(message, type, { logLevel: level, callerInformation: { hideCallerInformation: true }, grafanaLoki: { doNotPush: true } });
         });
-    }
-
-    /**
-     * Build Authorization Header Value for GrafanaLoki REST API requests
-     * @returns {String} Returns either empty string for none, basic or bearer token value string for HTTP request header
-     */
-    /** @deprecated Will be removed in 1.0.0; exposing the credential header is not needed */
-    grafanaLokiAuthorizationHeader(): string {
-        deprecate('grafanaLokiAuthorizationHeader()', 'There is no replacement.');
-        return this.loki?.authorization ?? buildLokiAuthorization(undefined);
     }
 
     /**
@@ -559,14 +524,6 @@ export class Loggify {
      * @param {number} depth Level of the stack to read: 1 = this method, 2 = console(), 3 = caller of console()
      * @returns {Object} Function, file, line and column, or null when the level does not exist
      */
-    /** @deprecated Will be removed in 1.0.0; internal */
-    getCallerLocation(depth: number = 2) {
-        deprecate('getCallerLocation()', 'It is internal; there is no replacement.');
-        // One frame more for this wrapper; assigned to a constant so the call is not a tail call (JavaScriptCore)
-        const location = this.callerLocation(depth + 1);
-        return location;
-    }
-
     private callerLocation(depth: number) {
         if (!Number.isInteger(depth) || depth < 1) return null;
 
@@ -599,31 +556,6 @@ export class Loggify {
         }
 
         return null;
-    }
-
-    /**
-     * Flattens own and inherited properties of an object into a plain object. Getters are not executed (they could
-     * have side effects) and are shown as "[Getter]"; methods are shown as "[Function]".
-     * @param {Object} obj Object to be flattened
-     * @returns {Object} flattened object
-     */
-    /** @deprecated Will be removed in 1.0.0. It is internal; there is no replacement. */
-    flattenObject(obj: any) {
-        deprecate('flattenObject()', "It is internal; there is no replacement.");
-        const flat: Record<string, unknown> = {};
-        let proto = obj;
-
-        while (proto && proto !== Object.prototype) {
-            for (const key of Object.getOwnPropertyNames(proto)) {
-                if (key in flat || (proto !== obj && key === 'constructor')) continue;
-                const descriptor = Object.getOwnPropertyDescriptor(proto, key)!;
-                if (descriptor.get || descriptor.set) flat[key] = descriptor.get ? '[Getter]' : '[Setter]';
-                else flat[key] = typeof descriptor.value === 'function' ? '[Function]' : descriptor.value;
-            }
-            proto = Object.getPrototypeOf(proto);
-        }
-
-        return flat;
     }
 
     /**
@@ -678,120 +610,6 @@ export class Loggify {
         return true;
     }
 
-    /**
-     * Replace ANSI style commands to ANSI CODE in String
-     * @param {String} str String to be searched for ANSI commands and replaced into ANSI code
-     * @returns {String} String with ANSI characters
-     */
-    /** @deprecated Will be removed in 1.0.0. It is internal; [ansi:...] markup is rendered by console() and banner(). */
-    replaceAnsi(str: string): string {
-        deprecate('replaceAnsi()', "It is internal; [ansi:...] markup is rendered by console() and banner().");
-        return replaceAnsi(str);
-    }
-
-    /**
-     * Strip all ANSI code from String and return a clean string
-     * @param {String} str Provide a string that may or may not have ANSI code in it
-     * @returns {String} Receive a string stripped by ANSI code
-     */
-    /** @deprecated Will be removed in 1.0.0. Use import { stripAnsi } from '@pbrgld/loggify'. */
-    stripAnsi(str: string): string {
-        deprecate('stripAnsi()', "Use import { stripAnsi } from '@pbrgld/loggify'.");
-        return stripAnsi(str);
-    }
-
-    /**
-     * Replace emoji code to actual emojis in string
-     * @param {String} str String to be searched for emoji commands and replace them with actual emojis.
-     * @returns {String} String with actual emoji icons
-     */
-    /** @deprecated Will be removed in 1.0.0. It is internal; [emoji:...] markup is rendered by console() and banner(). */
-    replaceEmojis(str: string): string {
-        deprecate('replaceEmojis()', "It is internal; [emoji:...] markup is rendered by console() and banner().");
-        return replaceEmojis(str);
-    }
-
-    /**
-     * ANSI Safe version of padEnd() Function: pads by visible width
-     * @param {String} str Message or label you want to handle
-     * @param {Number} targetLength The target width you want to stretch the label to
-     * @param {String} padChar The character you want to use filling up the space
-     * @param {Boolean} center If TRUE, the label will be displayed in center and the ANSI style of the last field will be applied to the front of str filling chars
-     */
-    /** @deprecated Will be removed in 1.0.0. It is internal; there is no replacement. */
-    padEndAnsiSafe(str: string = '', targetLength: number, padChar = ' ', center: boolean = false): string {
-        deprecate('padEndAnsiSafe()', "It is internal; there is no replacement.");
-        return padEndAnsiSafe(str, targetLength, padChar, center);
-    }
-
-    /** Visible terminal width of a string (ANSI codes count zero, emojis count two) */
-    /** @deprecated Will be removed in 1.0.0. Use import { stringWidth } from '@pbrgld/loggify'. */
-    stringWidth(str: string): number {
-        deprecate('stringWidth()', "Use import { stringWidth } from '@pbrgld/loggify'.");
-        return stringWidth(str);
-    }
-
-    /**
-     * Fast way to determine the current date based on the current plattform's time zone. Not using UTC!
-     * @returns {String} Local date in current time zone (YYYY-MM-DD)
-     */
-    /** @deprecated Will be removed in 1.0.0. It is internal; there is no replacement. */
-    getLocalDateString(): string {
-        deprecate('getLocalDateString()', "It is internal; there is no replacement.");
-        return formatDate();
-    }
-
-    /**
-     * Fast way to determine the current time based on the current plattform's time zone. Not using UTC!
-     * @returns {String} Local time in current time zone (HH:MM:SS.mmm)
-     */
-    /** @deprecated Will be removed in 1.0.0. It is internal; there is no replacement. */
-    getLocalTimeString(): string {
-        deprecate('getLocalTimeString()', "It is internal; there is no replacement.");
-        return formatTime();
-    }
-
-    /**
-     * Converts miliseconds (ms) into human readable time
-     * @param {Number} ms Provide the miliseconds you want to convert into human readabe time
-     * @returns {String} Returns human readable string
-     */
-    /** @deprecated Will be removed in 1.0.0. Use import { formatDuration } from '@pbrgld/loggify'. */
-    formatDuration(ms: number): string {
-        deprecate('formatDuration()', "Use import { formatDuration } from '@pbrgld/loggify'.");
-        return formatDuration(ms);
-    }
-
-    /**
-     * Converts object into string and than calculates the size
-     * @param {Object} obj Object you want to calculate the size of
-     * @returns {ObjectSizeResponse} Size formatted string, bytes and characters of the serialized object
-     */
-    /** @deprecated Will be removed in 1.0.0. It is internal; there is no replacement. */
-    getObjectSize(obj: any): ObjectSizeResponse {
-        deprecate('getObjectSize()', "It is internal; there is no replacement.");
-        return sizeOf(safeStringify(obj));
-    }
-
-    /**
-     * Splits text into lines with a maximum visible width; styles continue on the following line
-     */
-    /** @deprecated Will be removed in 1.0.0. It is internal; there is no replacement. */
-    splitTextByNewLineLength(text: string, maxLength: number, wordWrap: boolean = false): Array<string> {
-        deprecate('splitTextByNewLineLength()', "It is internal; there is no replacement.");
-        return wrapAnsi(text, maxLength, wordWrap);
-    }
-
-    /**
-     * Safe version of Stringify - never throws: circular references, BigInt and errors are handled
-     * @param {unknown} value
-     * @param {number} space
-     */
-    /** @deprecated Will be removed in 1.0.0. Use import { safeStringify } from '@pbrgld/loggify'. */
-    public safeStringify(value: unknown, space = 2): string {
-        deprecate('safeStringify()', "Use import { safeStringify } from '@pbrgld/loggify'.");
-        return safeStringify(value, space);
-    }
 }
 
 export default Loggify;

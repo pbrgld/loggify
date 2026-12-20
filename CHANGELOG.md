@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [1.0.0-rc.1] – 2026-12-21
+
+Release candidate for 1.0.0: the public API is frozen. Published to npm with the dist-tag `next` (`npm install @pbrgld/loggify@next`).
+
+### ⚠️ Breaking
+
+- Removed the options `loglevel` (use `logLevel`) and `defaultCallerCallStackLevel` (use `callerStackLevel`)
+- Removed the class methods `logInit`, `getCallerLocation`, `flattenObject`, `replaceAnsi`, `stripAnsi`, `replaceEmojis`, `padEndAnsiSafe`, `stringWidth`, `getLocalDateString`, `getLocalTimeString`, `formatDuration`, `getObjectSize`, `splitTextByNewLineLength`, `safeStringify` and `grafanaLokiAuthorizationHeader`. Use the named exports `stripAnsi`, `stringWidth`, `formatDuration` and `safeStringify`; the others were internal
+- Removed the `GrafanaLoki` fields `connection` and `serverInfo` (use `loggify.grafanaLokiStatus`) and `context.logs`
+
+### 🔧 Changed
+
+- CI publishes prereleases with the npm dist-tag `next` and marks them as pre-release on GitHub
+
+### 🔒 Security
+
+- Getters of logged objects were still executed by the JSON serialization (object size line and Grafana Loki); they are now serialized as `"[Getter]"`
+
 ## [0.6.0] – 2026-12-20
 
 ### ⚠️ Breaking

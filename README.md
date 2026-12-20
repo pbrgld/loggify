@@ -1,6 +1,6 @@
 # @pbrgld/Loggify
 
-![Status](https://img.shields.io/badge/status-early--stage-yellow?style=flat-square)
+![Status](https://img.shields.io/badge/status-release%20candidate-orange?style=flat-square)
 ![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=flat-square&logo=typescript)
 ![license](https://img.shields.io/npm/l/@pbrgld/loggify?style=flat-square)
 ![Bun.js](https://img.shields.io/badge/Bun.js-✓-black?style=flat-square&logo=bun)
@@ -459,7 +459,7 @@ bun test            # unit and end-to-end tests
 bun run test:e2e    # builds dist/ and runs the end-to-end tests on Bun and Node.js
 ```
 
-**Release:** bump `version` in `package.json`, date the section in `CHANGELOG.md` and merge the release PR into `main`. CI runs all tests and, when they pass and the version is not on npm yet, publishes the package with provenance, creates the tag `vX.Y.Z` and the GitHub release.
+**Release:** bump `version` in `package.json`, date the section in `CHANGELOG.md` and merge the release PR into `main`. CI runs all tests and, when they pass and the version is not on npm yet, publishes the package with provenance, creates the tag `vX.Y.Z` and the GitHub release. Prereleases (`X.Y.Z-rc.N`) are published with the dist-tag `next` and marked as pre-release.
 
 ## 🧭 Project Philosophy & Community Focus
 
@@ -533,7 +533,7 @@ Some helpers are exported as functions:
 import Loggify, { formatDuration, safeStringify, stringWidth, stripAnsi } from "@pbrgld/loggify";
 ```
 
-> ⚠️ **Deprecated (removed in 1.0.0):** the option names `loglevel` (now `logLevel`) and `defaultCallerCallStackLevel` (now `callerStackLevel`), the class methods `logInit`, `getCallerLocation`, `flattenObject`, `replaceAnsi`, `stripAnsi`, `replaceEmojis`, `padEndAnsiSafe`, `stringWidth`, `getLocalDateString`, `getLocalTimeString`, `formatDuration`, `getObjectSize`, `splitTextByNewLineLength`, `safeStringify` and `grafanaLokiAuthorizationHeader`, and the `GrafanaLoki` fields `connection` and `serverInfo` (use `loggify.grafanaLokiStatus`). They still work and print a `DeprecationWarning` once.
+> ⚠️ **Upgrading from 0.x:** 1.0 removed the option names `loglevel` (now `logLevel`) and `defaultCallerCallStackLevel` (now `callerStackLevel`), the helper methods of the class (use the named exports above) and the `GrafanaLoki` fields `connection` and `serverInfo` (use `loggify.grafanaLokiStatus`). See the [Changelog](https://github.com/pbrgld/loggify/blob/main/CHANGELOG.md).
 
 ## 📄 Changelog
 
