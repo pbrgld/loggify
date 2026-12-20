@@ -5,8 +5,8 @@
  */
 
 /** Import assets to dynamically build types */
-import { ansiCodes } from './ansi';
-import { emojis } from './emojis';
+import { ansiCodes } from './ansi.js';
+import { emojis } from './emojis.js';
 
 /**
  * LogLevel defines how detailed the log information will be
@@ -63,8 +63,11 @@ export interface LogConsoleOptions {
         title?: string;
         mode?: ContextMode;
         color?: AnsiColorCodesOnlyDynamicTypes;
+        /** Start time of the context (performance.now()); default: time of the first log of the context */
         readonly start?: number;
+        /** End time of the context (performance.now()); default: time of the latest log of the context */
         readonly end?: number;
+        /** @deprecated Has no effect; will be removed in 1.0.0 */
         readonly logs?: Array<string>;
     }
 
@@ -119,13 +122,45 @@ export type LogTypeBadge = 'off' | 'emoji' | 'tiny' | 'mini' | 'full';
 /** Constructor options */
 export interface ConstructorOptions {
     initSilent?: boolean;
+    /** Verbosity of the instance (default: 'full') */
+    logLevel?: LogLevel;
+    /** @deprecated Use logLevel; will be removed in 1.0.0 */
     loglevel?: LogLevel;
     logTypeBadge?: LogTypeBadge;
     logTimestamp?: LogTimestampOptions;
     logCallerInformation?: boolean;
+    /** Stack level of the caller shown in the caller information (default: 3 = the code calling console()) */
+    callerStackLevel?: number;
+    /** @deprecated Use callerStackLevel; will be removed in 1.0.0 */
     defaultCallerCallStackLevel?: number;
     logMemoryUsage?: boolean;
     grafanaLoki?: GrafanaLoki;
+    /**
+     * Output is collected per tick and written as one block (default, fastest). Set TRUE to write every log line
+     * immediately, e.g. when Loggify output is mixed with console.log() and the exact order matters.
+     */
+    syncOutput?: boolean;
+    /** Limits for context logging to protect the memory when contexts are never flushed */
+    contextLimits?: ContextLimits;
+    /** Maximum depth when rendering objects (default: 10) */
+    objectDepth?: number;
+    /** Print the size line below a logged object (default: true). FALSE saves one serialization per object. */
+    logObjectSize?: boolean;
+    /**
+     * Write ANSI colors and styles. Default: automatic - off when NO_COLOR is set or stdout is not a terminal (file,
+     * pipe, container log), on when FORCE_COLOR is set.
+     */
+    colors?: boolean;
+}
+
+/** Limits for context logging */
+export interface ContextLimits {
+    /** Maximum number of open contexts; the oldest context is flushed when exceeded (default: 1000) */
+    maxContexts?: number;
+    /** Maximum number of log lines per context; further lines are counted and dropped (default: 10000) */
+    maxLogsPerContext?: number;
+    /** Maximum size of the output of one context in characters; further lines are counted and dropped (default: 1048576) */
+    maxCharsPerContext?: number;
 }
 
 /** Flush Options */
@@ -145,10 +180,28 @@ export type LogTypeMapping = Partial<Record<LogType, string>>;
 
 /** Grafana Loki Object */
 export interface GrafanaLoki {
+    /** TRUE = HTTPS, FALSE = HTTP. Default: the scheme given in hostname, otherwise HTTPS */
     isSecure?: boolean;
     hostname?: string;
+    /** Default: 3100 */
     port?: number;
+    /** Optional path prefix, e.g. when Loki runs behind a reverse proxy */
     path?: string;
+    /** Timeout of a request in milliseconds (default: 5000) */
+    timeoutMs?: number;
+    /** Maximum size of a log line in bytes; longer lines are truncated (default: 262144 = Loki's default limit) */
+    maxLineBytes?: number;
+    /** Batching of log lines */
+    batch?: {
+        /** Maximum log lines per request (default: 500) */
+        size?: number;
+        /** Maximum time a log line waits before it is sent (default: 1000) */
+        intervalMs?: number;
+        /** Maximum queued log lines; further lines are dropped (default: 10000) */
+        maxQueue?: number;
+        /** Maximum size of one request in bytes (default: 1048576) */
+        maxBytes?: number;
+    }
     labels?: GrafanaLokiLabels;
     auth?: {
         type?: AuthType;
@@ -156,10 +209,12 @@ export interface GrafanaLoki {
         pass?: string;
         bearerToken?: string;
     }
+    /** @deprecated State, not configuration: has no effect. Use loggify.grafanaLokiStatus; will be removed in 1.0.0 */
     connection?: {
         status?: ConnectionStatus;
         message?: string;
     }
+    /** @deprecated State, not configuration: has no effect. Use loggify.grafanaLokiStatus; will be removed in 1.0.0 */
     serverInfo?: {
         connectionTested?: boolean;
         version?: string;
@@ -178,7 +233,7 @@ export type AuthType = 'none' | 'basic' | 'bearer';
 /** Grafana Loki Entry structure */
 export interface GrafanaLokiEntry {
     ts?: string;
-    line: any;
+    line: unknown;
 }
 
 /** Grafana Loki Label structure - only flat object with key-value-pairs as string */
@@ -189,5 +244,5 @@ export type GrafanaLokiLabels = Partial<{
     level: string;
     host: string;
 }> & {
-    [key: string]: any;
+    [key: string]: string | number | boolean | undefined;
 };

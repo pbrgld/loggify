@@ -2,7 +2,7 @@
   "name": "@pbrgld/loggify",
   "description": "A lightweight, dependency-free logging library for Bun.js and Node.js – featuring emoji support, styled output, contextual logging, and high-performance stdout logging.",
   "license": "MIT",
-  "version": "0.5.6",
+  "version": "0.6.0",
   "module": "dist/index.js",
   "author": {
     "name": "Paul Bergold",
@@ -11,6 +11,12 @@
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "files": [
     "dist"
   ],
@@ -35,17 +41,24 @@
     "banner"
   ],
   "type": "module",
+  "engines": {
+    "bun": ">=1.5.0",
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "bun --watch --no-clear-screen ./development.ts",
-    "prebuild": "rimraf dist",
-    "build": "tsc",
-    "publish-dry-run": "bun run build && npm pack -dry-run",
-    "publish-npm": "bun run build && npm publish --access=public"
+    "prebuild": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc",
+    "test": "bun test",
+    "test:unit": "bun test test/unit",
+    "test:e2e": "bun run build && bun test test/e2e",
+    "publish-dry-run": "bun run build && bun test && npm pack --dry-run",
+    "publish-npm": "bun run build && bun test && npm publish --access=public"
   },
   "devDependencies": {
-    "@types/bun": "latest",
-    "rimraf": "^6.0.1",
-    "typescript": "^5"
+    "@types/bun": "^1.5.0",
+    "typescript": "^7"
   },
   "dependencies": {},
   "peerDependencies": {}

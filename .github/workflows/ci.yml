@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main, next]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (Bun ${{ matrix.bun }}, Node ${{ matrix.node }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        bun: ['1.5.0', latest]
+        node: ['22', '24', '26']
+        exclude:
+          # The full Node matrix runs once (Linux, minimum Bun); other combinations use the current Node
+          - { os: macos-latest, node: '22' }
+          - { os: macos-latest, node: '24' }
+          - { bun: latest, node: '22' }
+          - { bun: latest, node: '24' }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ matrix.bun }}
+
+      # The end-to-end tests run the build on Node.js (compatibility mode)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck (TypeScript 7)
+        run: bun run typecheck
+
+      - name: Build
+        run: bun run build
+
+      - name: Unit and end-to-end tests with coverage
+        run: bun test --coverage
+
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Build
+        run: bun run build
+
+      - name: Pack
+        run: npm pack
+
+      # Installs the packed tarball into an empty project and imports it like a user would
+      - name: Smoke test of the packed package (Bun and Node.js)
+        run: |
+          mkdir -p "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          npm init -y > /dev/null
+          npm pkg set type=module
+          npm install "$GITHUB_WORKSPACE"/pbrgld-loggify-*.tgz
+          cat > smoke.mjs <<'JS'
+          import Loggify from '@pbrgld/loggify';
+          const logger = new Loggify({ initSilent: true });
+          if (!logger.console('packed package works', 'success')) process.exit(1);
+          await logger.close();
+          console.log(`runtime: ${logger.runtime}`);
+          JS
+          node smoke.mjs
+          bun smoke.mjs
+
+      - name: Check that the package has no runtime dependencies
+        run: |
+          test "$(node -p "Object.keys(require('./package.json').dependencies ?? {}).length")" = "0"

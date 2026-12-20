@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "outDir": "./dist",
+    "declarationDir": "./dist"
+  },
+  "include": ["ansi.ts", "emojis.ts", "format.ts", "index.ts", "loki.ts", "runtime.ts", "types.ts"]
+}
