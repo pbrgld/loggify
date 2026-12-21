@@ -276,7 +276,7 @@ describe.skipIf(!firefoxPath)('real browser (headless Firefox)', () => {
         const profile = mkdtempSync(join(tmpdir(), 'loggify-firefox-'));
         const child = Bun.spawn([firefoxPath!, '--headless', '--no-remote', '--profile', profile, `http://127.0.0.1:${server.port}/`], { stdout: 'ignore', stderr: 'ignore' });
         try {
-            const result = await Promise.race([report, Bun.sleep(25_000).then(() => { throw new Error('Firefox sent no report'); })]);
+            const result = await Promise.race([report, Bun.sleep(80_000).then(() => { throw new Error('Firefox sent no report'); })]);
             expectBrowserResult(result);
         } finally {
             child.kill();
@@ -284,5 +284,5 @@ describe.skipIf(!firefoxPath)('real browser (headless Firefox)', () => {
             server.stop(true);
             rmSync(profile, { recursive: true, force: true });
         }
-    }, 30_000);
+    }, 90_000); // the first start of Firefox with a new profile takes up to 15 s on CI runners
 });
