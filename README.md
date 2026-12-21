@@ -457,6 +457,7 @@ function log(message: string) {
 bun run typecheck   # TypeScript 7
 bun test            # unit and end-to-end tests
 bun run test:e2e    # builds dist/ and runs the end-to-end tests on Bun and Node.js
+bun run screenshots # regenerates the README screenshots in documentation/ (needs Google Chrome or CHROME_PATH)
 ```
 
 **Release:** bump `version` in `package.json`, date the section in `CHANGELOG.md` and merge the release PR into `main`. CI runs all tests and, when they pass and the version is not on npm yet, publishes the package with provenance, creates the tag `vX.Y.Z` and the GitHub release. Prereleases (`X.Y.Z-rc.N`) are published with the dist-tag `next` and marked as pre-release.

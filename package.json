@@ -53,6 +53,7 @@
     "test": "bun test",
     "test:unit": "bun test test/unit",
     "test:e2e": "bun run build && bun test test/e2e",
+    "screenshots": "bun scripts/screenshots.ts",
     "publish-dry-run": "bun run build && bun test && npm pack --dry-run",
     "publish-npm": "bun run build && bun test && npm publish --access=public"
   },
