@@ -101,6 +101,24 @@ loggify.console("Payload received", "download", { context: { id: uniqueContextId
 loggify.console("Demo function end", "finished", { context: { id: uniqueContextId, end: performance.now() } });
 loggify.flush(uniqueContextId);`,
 
+    exampleBanner: `
+const loggify = new Loggify({ initSilent: true });
+loggify.banner("[emoji:rocket] Deployment started", { frame: { color: "green" } });`,
+
+    exampleBannerDescription: `
+const loggify = new Loggify({ initSilent: true });
+loggify.banner(
+  {
+    title: "[emoji:circleRed] [ansi:yellow]Maintenance mode[ansi:reset] [emoji:circleRed]",
+    description: \`[ansi:bold]Import job paused[ansi:reset] while the database migration is running.
+\\t1. [ansi:cyan]Customers[ansi:reset] [emoji:okay]
+\\t2. [ansi:cyan]Orders[ansi:reset] [emoji:circleYellow] in progress
+\\t3. [ansi:cyan]Invoices[ansi:reset] [emoji:circleBlack] waiting
+Long descriptions are wrapped at the terminal width, styles continue on the next line and never leak into the frame.\`,
+  },
+  { frame: { color: "red" } }
+);`,
+
     caseCallerInformation: `
 const loggify = new Loggify({ initSilent: true, logMemoryUsage: false });
 
