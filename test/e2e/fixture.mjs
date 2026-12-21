@@ -70,7 +70,7 @@ switch (scenario) {
         break;
     }
     case 'caller': {
-        const logger = new Loggify({ ...quiet, initSilent: true, logTypeBadge: 'off' });
+        const logger = new Loggify({ ...quiet, initSilent: true, logTypeBadge: 'off', logCallerInformation: true });
         function callerFunction() {
             logger.console('from function');
         }

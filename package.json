@@ -2,7 +2,7 @@
   "name": "@pbrgld/loggify",
   "description": "A lightweight, dependency-free logging library for Bun.js and Node.js – featuring emoji support, styled output, contextual logging, and high-performance stdout logging.",
   "license": "MIT",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "module": "dist/index.js",
   "author": {
     "name": "Paul Bergold",
@@ -53,6 +53,8 @@
     "test": "bun test",
     "test:unit": "bun test test/unit",
     "test:e2e": "bun run build && bun test test/e2e",
+    "screenshots": "bun scripts/screenshots.ts",
+    "benchmark": "bun run build && bun scripts/benchmark.ts",
     "publish-dry-run": "bun run build && bun test && npm pack --dry-run",
     "publish-npm": "bun run build && bun test && npm publish --access=public"
   },

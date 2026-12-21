@@ -32,6 +32,47 @@ export function replaceEmojis(str: string): string {
         Object.hasOwn(emojis, key) ? emojis[key as keyof typeof emojis] : match);
 }
 
+/** A style template: its markup and the [ansi:...] codes to restore it after a nested style ends */
+export interface StyleTemplate {
+    template: string;
+    restore: string;
+}
+
+const STYLE_NAME = /^[\w-]+$/;
+/** Maximum nesting of styles: every [/style] repeats the open styles, so the depth bounds the output (untrusted text) */
+const MAX_STYLE_DEPTH = 16;
+const STYLE_TAGS = /\[style:([\w-]+)\]|\[\/style\]/g;
+
+/** Validates and prepares a style template (see Loggify.defineStyle) */
+export function createStyleTemplate(name: string, template: string): StyleTemplate {
+    if (typeof name !== 'string' || !STYLE_NAME.test(name)) throw new TypeError(`Invalid style name "${String(name)}": use letters, digits, "_" and "-"`);
+    if (typeof template !== 'string') throw new TypeError(`Style "${name}": the template must be a string`);
+    if (template.includes('[style:') || template.includes('[/style]')) throw new TypeError(`Style "${name}": a template cannot contain [style:...] or [/style]`);
+    const clean = sanitize(template);
+    return { template: clean, restore: clean.match(/\[ansi:\w+\]/g)?.join('') ?? '' };
+}
+
+/**
+ * Expands [style:name] markup into the template of the style; [/style] ends the innermost open style and restores the
+ * styling of the outer one. Unknown styles, a [/style] without open style and styles nested deeper than 16 levels are
+ * kept as text.
+ */
+export function expandStyles(str: string, styles: ReadonlyMap<string, StyleTemplate>): string {
+    if (styles.size === 0 || !str.includes('[style:')) return str;
+    const open: StyleTemplate[] = [];
+    return str.replace(STYLE_TAGS, (match, name: string | undefined) => {
+        if (name !== undefined) {
+            const style = styles.get(name);
+            if (!style || open.length >= MAX_STYLE_DEPTH) return match;
+            open.push(style);
+            return style.template;
+        }
+        if (open.length === 0) return match;
+        open.pop();
+        return `[ansi:reset]${open.map((style) => style.restore).join('')}`;
+    });
+}
+
 /** Renders [ansi:...] and [emoji:...] markup */
 export function renderMarkup(str: string): string {
     return replaceEmojis(replaceAnsi(str));

@@ -6,19 +6,19 @@
 ![Bun.js](https://img.shields.io/badge/Bun.js-✓-black?style=flat-square&logo=bun)
 ![Node >=22](https://img.shields.io/badge/node-%3E=22.0.0-green?logo=node.js&style=flat-square)
 [![CI](https://github.com/pbrgld/loggify/actions/workflows/ci.yml/badge.svg)](https://github.com/pbrgld/loggify/actions/workflows/ci.yml)
-![npm (scoped)](https://img.shields.io/npm/v/@pbrgld/loggify?style=flat-square)
+[![npm next](https://img.shields.io/npm/v/@pbrgld/loggify/next?style=flat-square&label=npm%40next)](https://www.npmjs.com/package/@pbrgld/loggify/v/next)
+[![npm latest](https://img.shields.io/npm/v/@pbrgld/loggify/latest?style=flat-square&label=npm%40latest)](https://www.npmjs.com/package/@pbrgld/loggify)
 ![npm downloads](https://img.shields.io/npm/dt/@pbrgld/loggify?style=flat-square)
 ![Made with love](https://img.shields.io/badge/made%20with-%E2%9D%A4-red?style=flat-square)
+[![Built with Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white)](https://claude.com/claude-code)
 
-> ⚠️ **Project Status: Early Development** ⚠️
+> 🚀 **Project Status: Release Candidate**
 >
-> 🚧 **Warning:** Loggify is currently in an **early development stage**.  
-> The version on the `main` branch is considered **unstable** and may change significantly.
+> Loggify has been in production use across several projects for more than a year. Right on time for the end of 2026, Loggify moves to release candidate status – and in January, **v1.0.0** launches as the stable, production-ready release.
 >
-> 🧪 Expect breaking changes as features are added and the API evolves.
+> 🧪 Try the release candidate: `bun add @pbrgld/loggify@next` (or `npm install @pbrgld/loggify@next`)
 >
-> 🙌 Your feedback, bug reports, and contributions are highly appreciated!  
-> Help shape Loggify into a reliable and performant logging tool.
+> 🙌 Your feedback, bug reports, and contributions are highly appreciated!
 >
 > ---
 
@@ -88,9 +88,10 @@ loggify.console("Hello world", "rocket");
 >
 > - Show log type as emoji
 > - Log timestamp as time only
-> - Show app's current memory consumption: Heap used, Heap total and total memory allocation in memors (rss)
-> - Caller information (shows file as well as line and eventually function from where this log informtaion has been triggered from)
+> - Show app's current memory consumption: Heap used, Heap total and total memory allocation in memory (rss), refreshed at most every 100 ms
 > - Followed by the message provided
+>
+> Caller information (file, line and function the log was triggered from) is **off by default**: it needs a stack trace for every log line, which costs more than the rest of the line. Enable it when you need the extra detail for analysis – see [Caller information handling](#caller-information-handling).
 
 ### Constructor Parameters
 
@@ -103,7 +104,7 @@ Simply pass the options you need – and omit the rest. Loggify applies sensible
 
 ```ts
 const loggify: Loggify = new Loggify({
-  logCallerInformation: false,
+  logCallerInformation: true,
   logMemoryUsage: false,
   logTimestamp: {
     enabled: true,
@@ -112,9 +113,9 @@ const loggify: Loggify = new Loggify({
 });
 ```
 
-![Output: removed caller information and memory usage via constructor](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/constructorNoMemCaller.png)
+![Output: caller information enabled and memory usage removed via constructor](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/constructorNoMemCaller.png)
 
-> 👆 **Hint:** This is an example, how to set the parameters in the constructor to remove caller information and memory usage and log the timestamp in date-time mode.
+> 👆 **Hint:** This is an example, how to set the parameters in the constructor to enable caller information, remove the memory usage and log the timestamp in date-time mode.
 
 #### 🔕 Init class in silent mode
 
@@ -164,6 +165,32 @@ loggify.console(
 ![Output: Color, style and emoji logging](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/caseColorStyleEmoji.png)
 
 This feature gives you powerful control over the visual appearance of your logs — without needing external dependencies or manual ANSI codes.
+
+#### Style templates
+
+Using the same combination of icon and styles again and again – e.g. for file names, IDs or warnings? Define it once as a style template and use it with a single tag: `[style:name]text[/style]`. Less code, less time, and every file name or ID always looks exactly the same.
+
+```ts
+// In the constructor …
+const loggify = new Loggify({
+  styles: {
+    file: "[emoji:file] [ansi:bold][ansi:white][ansi:underline]",
+    id: "[ansi:cyan][ansi:italic]",
+  },
+});
+
+// … or at any time later (replaces a style with the same name)
+loggify.defineStyle("alert", "[emoji:warn] [ansi:yellow][ansi:bold]");
+
+loggify.console("Imported [style:file]customers.csv[/style] for tenant [style:id]4711[/style]", "success");
+loggify.console("[style:alert]Quota at 92% – order [style:id]A-1001[/style] still processing[/style]", "warn");
+```
+
+![Output: style templates](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/exampleStyleTemplates.png)
+
+- A template is markup like in any message: `[ansi:...]` styles and `[emoji:...]` icons. Names may contain letters, digits, `_` and `-`.
+- `[/style]` ends the innermost style. Nested styles are supported (up to 16 levels): after `[/style]` the styling of the outer style continues (its emojis are not repeated).
+- Style templates work in messages, context titles, custom badges and banners. Unknown styles stay visible as text, so a typo is easy to spot.
 
 ### Log type badge
 
@@ -351,7 +378,7 @@ loggify.flush(contextId, { discardContextLog: true });
 
 **Loggify** comes with an integration to [Grafana Loki ↗](https://grafana.com/oss/loki/). Both, Grafana Loki and Loggify make it up to a perfect match. While **Loggify** shows you nicely and colourful logging information in your terminal of your application while things happen, Grafana Loki allows you to browse through the logs in a very nice way and query over the data you've logged, using **Loggify**.
 
-![Example: Grafana Loki](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/exampleGrafanaLoki.png)
+![Example: log lines in the terminal and the push requests Grafana Loki receives](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/exampleGrafanaLoki.png)
 
 ```ts
 const loggify: Loggify = new Loggify({
@@ -421,6 +448,18 @@ Just to make the information sort of complete, to `grafanaLoki` object on consol
 
 When working with bigger projects or guest working in bogger projects that you are not familar with, especially when there is a lot of asynchronus code, the caller information becomes quite handy, because it shows you from which file and line in code the output has been initiated from - also the function name helps to clearly identify its origin.
 
+Caller information is **off by default**, because it trades performance for detail: every log line needs a stack trace, which costs about as much as a whole `console.log()` (on Bun ~0.7 µs, on Node.js ~1.3 µs per line). Enable it where the detail helps your analysis – for the whole instance or for single log lines:
+
+```ts
+// For every log line of this instance
+const loggify = new Loggify({ logCallerInformation: true });
+
+// Only for this log line
+loggify.console("Unexpected state", "warn", {
+  callerInformation: { forceCallerInformation: true },
+});
+```
+
 #### Overwrite caller stack level
 
 Depending on your setup, it may be required that you on log detail level overwrite the parent or default caller stack level. For instance you initiate the loggify instance in a top code file and export the instance to use it in child files, you may want to use anoter call stack level to extract the informatation from where the loggify.console() method has been invoked. With the overwriteCallerStackLevel you can influence the information individually for each individual call of loggify.console().
@@ -443,6 +482,52 @@ function log(message: string) {
 >
 > Don't want to print the function? - When ever within the callstack a function is identified, by default the information is printed on in the log as part of the caller information. If for what reason ever you do not want to print this information, use `hideFunctionInfo: true` to hide it.
 
+### Banner logging
+
+Highlight important moments – deployments, phase changes, alerts, CI/CD steps – with a framed banner over the full terminal width. Title and description support `[ansi:...]` styling and `[emoji:...]` icons; the frame color is configurable.
+
+```ts
+loggify.banner("[emoji:rocket] Deployment started", { frame: { color: "green" } });
+```
+
+![Output: simple banner](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/exampleBanner.png)
+
+Add a description for more details. Long text is wrapped at the terminal width by visible width (emojis and ANSI codes are measured correctly), styles continue on the next line and never leak into the frame, tabs indent by four spaces:
+
+```ts
+loggify.banner(
+  {
+    title: "[emoji:circleRed] [ansi:yellow]Maintenance mode[ansi:reset] [emoji:circleRed]",
+    description: `[ansi:bold]Import job paused[ansi:reset] while the database migration is running.
+\t1. [ansi:cyan]Customers[ansi:reset] [emoji:okay]
+\t2. [ansi:cyan]Orders[ansi:reset] [emoji:circleYellow] in progress
+\t3. [ansi:cyan]Invoices[ansi:reset] [emoji:circleBlack] waiting
+Long descriptions are wrapped at the terminal width, styles continue on the next line and never leak into the frame.`,
+  },
+  { frame: { color: "red" } }
+);
+```
+
+![Output: banner with description](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/exampleBannerDescription.png)
+
+#### Banners inside a context
+
+Pass a context to `banner()` – with the same options as for `console()` – and the banner becomes part of the context block: it is buffered with the other log lines of the context and rendered at its position inside the context frame when the context is flushed. Ideal as a section header for the phases of a job:
+
+```ts
+const id = loggify.generateContextId();
+loggify.console("Nightly import started", "init", { context: { id, title: "Nightly import" } });
+loggify.banner({ title: "Phase 1: Customers", description: "1,204 records from customers.csv" }, { context: { id }, frame: { color: "cyan" } });
+loggify.console("Customers imported", "success", { context: { id } });
+loggify.banner("Phase 2: Orders", { context: { id }, frame: { color: "cyan" } });
+loggify.console("Orders imported", "success", { context: { id } });
+loggify.flush(id);
+```
+
+![Output: banners inside a context](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/exampleBannerContext.png)
+
+> 🧠 **Note:** Emojis with a variation selector (e.g. ⚠️, ⏱️) are rendered one or two cells wide depending on the terminal. Loggify measures them with two cells, like modern terminals; in terminals that draw them narrower the right frame border can shift by one cell.
+
 ### Output, limits and security
 
 - **Output:** log lines of one tick (max. 64 KB) are written with one synchronous write at the end of the tick. Nothing is lost on `process.exit()`, a slow reader slows the logger down instead of filling the memory, and a closed reader (`app | head`, EPIPE) never crashes the application. If you mix Loggify with `console.log()` and need the exact order, use `new Loggify({ syncOutput: true })`.
@@ -457,6 +542,7 @@ function log(message: string) {
 bun run typecheck   # TypeScript 7
 bun test            # unit and end-to-end tests
 bun run test:e2e    # builds dist/ and runs the end-to-end tests on Bun and Node.js
+bun run screenshots # regenerates the README screenshots in documentation/ (needs Google Chrome or CHROME_PATH)
 ```
 
 **Release:** bump `version` in `package.json`, date the section in `CHANGELOG.md` and merge the release PR into `main`. CI runs all tests and, when they pass and the version is not on npm yet, publishes the package with provenance, creates the tag `vX.Y.Z` and the GitHub release. Prereleases (`X.Y.Z-rc.N`) are published with the dist-tag `next` and marked as pre-release.
@@ -479,51 +565,77 @@ That’s why **Loggify** focuses on:
 
 If **Loggify** helps you solve a problem, I’d love to hear about it – and I’m happy to support others in turning their ideas into reality. Let’s build something useful together.
 
+### ⚡ Performance
+
+With its defaults, Loggify is faster than a plain `console.log()` – while printing more (timestamp, badge, memory usage). Output is collected and written in 64 KB blocks instead of one write per line; the memory usage is read at most every 100 ms.
+
+2,000,000 log lines, stdout redirected to `/dev/null`, whole process incl. startup, median of 3 runs (Apple M5 Pro, Bun 1.5.0, Node.js 26.2.0):
+
+| Runtime | Variant | Time | Lines/s | CPU time | Max RSS |
+|---|---|---:|---:|---:|---:|
+| Bun | `console.log()` | 1.42 s | 1.41 M | 1.43 s | 47 MB |
+| Bun | **Loggify defaults** | **0.97 s** | **2.07 M** | 1.07 s | 76 MB |
+| Bun | Loggify + caller information | 2.95 s | 0.68 M | 3.14 s | 83 MB |
+| Bun | Loggify bare | 0.21 s | 9.32 M | 0.24 s | 59 MB |
+| Node.js | `console.log()` | 1.95 s | 1.03 M | 1.96 s | 101 MB |
+| Node.js | **Loggify defaults** | **1.60 s** | **1.25 M** | 1.63 s | 138 MB |
+| Node.js | Loggify + caller information | 5.77 s | 0.35 M | 5.83 s | 160 MB |
+| Node.js | Loggify bare | 0.30 s | 6.76 M | 0.31 s | 98 MB |
+
+- **defaults:** timestamp, emoji badge, memory usage
+- **+ caller information:** defaults with `logCallerInformation: true` – a stack trace per log line; worth it while analysing, expensive at high volume
+- **bare:** no timestamp, no memory usage, no badge
+
+Memory stays flat: it does not grow with the number of lines. Reproduce with `bun run benchmark [lines ...]`.
+
 ### 🗺️ Roadmap – What’s Next for Loggify
 
-Loggify is just getting started, and there are exciting features on the horizon!  
-The following improvements are planned to make Loggify even more powerful and flexible for all kinds of environments and use cases.
+Loggify is heading for its first stable release. The following features are already part of Loggify, and more are planned to make it even more powerful and flexible for all kinds of environments and use cases.
 
-#### ✅ Planned Features
-
-- **🌐 Browser Support**  
-  Currently, Loggify is optimized for **Node.js** and **Bun.js** environments.  
-  Future versions will bring compatibility with modern browsers and frontend workflows.
-
-- **🎨 Custom Style Templates (Tag-Based)**  
-  Instead of manually setting styles like `color` or `bold`, you’ll be able to use **semantic tags** like `[style:file]`, `[style:warning]`, etc.  
-  These tags will map to custom-defined style presets – making your logging both cleaner and more expressive.
+#### ✅ Implemented Features
 
 - **📊 Native Grafana Loki Support (Zero-Dependency)**
 
-  ![Implemented](https://img.shields.io/badge/status-implemented-brightgreen) ![Beta](https://img.shields.io/badge/version-beta-orange)
+  ![Implemented](https://img.shields.io/badge/status-implemented-brightgreen?style=flat-square)
 
-  Future versions of **Loggify** will support native integration with Grafana Loki for log aggregation and monitoring – without introducing any external dependencies.
+  Loggify streams structured logs to a local or remote Grafana Loki instance via Loki’s REST push API (`/loki/api/v1/push`) – using native `fetch`, without any external dependency.
 
-  This feature will use Loki’s REST-based /loki/api/v1/push endpoint directly, enabling developers to stream structured logs to a local or remote Loki instance using native HTTP calls (fetch, https.request, etc.).
+  - Batching (by lines and bytes), one request at a time, request timeout
+  - Retry with exponential backoff for network errors, timeouts, 429 and 5xx – Loki may start after your application
+  - Label validation, line size limits that keep the JSON valid, `logTypeMapping` and `levelOverwrite`
+  - HTTPS by default, basic and bearer authentication, warning for credentials over HTTP
+  - `close()` for graceful shutdown, `grafanaLokiStatus` for queued and dropped lines
 
-  This will allow seamless integration with your Loki + Promtail and in future Alloy + Grafana stack while keeping your project lean and dependency-free.
-
-- **🛰️ Native AWS CloudWatch Integration (planned)**
-  Support for a native integration with AWS CloudWatch is on the roadmap. The goal is to enable zero-dependency log forwarding by directly interacting with the AWS CloudWatch Logs API. This feature will allow users to stream logs to the cloud without relying on external packages, offering high performance and full control while staying aligned with Loggify’s lightweight architecture.
+  Works with your Loki + Promtail or Alloy + Grafana stack. See [Grafana Loki integration](#grafana-loki-integration).
 
 - **🏷️ Banner Logging**
 
-  **Loggify** will introduce a new banner feature to highlight important log entries in a visually distinct and prominent block within the console output. These banners can be used to signal critical events, section headers, or state transitions — especially powerful in the context of Context Logging, where grouped logs can be framed by eye-catching visual elements.
+  ![Implemented](https://img.shields.io/badge/status-implemented-brightgreen?style=flat-square)
 
-  The banner output will be highly customizable, allowing you to define:
+  Highlight important log entries in a visually distinct block: signal critical events, section headers, state transitions, start/end markers, alerts or build steps in CI/CD.
 
-  - A title message
-  - Optional subtext
-  - Color styling (ANSI)
-  - Symbolic decorations (like 📣🚨🛠️)
+  - A title message and an optional description (subtext)
+  - Color styling with ANSI codes for the frame and the text
+  - Symbolic decorations with emojis (like 🚀🔴✅)
+  - Wrapping at the terminal width with correct measuring of emojis and styles
+  - Banners inside context logging: buffered with the context and rendered inside its frame when it is flushed
 
-  Why it matters:
+  See [Banner logging](#banner-logging).
 
-  - Helps developers instantly spot important events within large log streams
-  - Makes Context Logging blocks more structured and readable
-  - Improves debugging by clearly separating execution phases or issue boundaries
-  - Great for start/end markers, alerts, or build steps in CI/CD
+- **🎨 Custom Style Templates (Tag-Based)**
+
+  ![Implemented](https://img.shields.io/badge/status-implemented-brightgreen?style=flat-square)
+
+  Instead of repeating icons and styles like `[ansi:bold][ansi:underline]` every time, define a template once and use **semantic tags** like `[style:file]` or `[style:alert]` – nested styles included. See [Style templates](#style-templates).
+
+#### 🧭 Planned Features
+
+- **🌐 Browser Support**  
+  Currently, Loggify is optimized for **Bun** and **Node.js** environments.  
+  Future versions will bring compatibility with modern browsers and frontend workflows.
+
+- **🛰️ Native AWS CloudWatch Integration**  
+  Zero-dependency log forwarding by directly interacting with the AWS CloudWatch Logs API – high performance and full control while staying aligned with Loggify’s lightweight architecture.
 
 ## 🧰 Helpers
 

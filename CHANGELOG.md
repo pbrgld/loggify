@@ -4,6 +4,36 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [1.0.0-rc.2] – 2026-12-21
+
+Second release candidate: faster defaults (faster than `console.log()` on Bun and Node.js), style templates and banners inside contexts. Published to npm with the dist-tag `next`.
+
+### ✨ Added
+
+- Style templates: define a combination of icons and styles once (`styles` constructor option or `defineStyle()`) and use it with `[style:name]text[/style]`; nested styles (up to 16 levels) restore the outer styling
+- Emojis `file` (📄) and `folder` (📁)
+- Banners inside contexts: `banner(content, { context: { id } })` buffers the banner with the context and renders it inside the context frame on flush
+
+### ⚠️ Breaking
+
+- `logCallerInformation` is now `false` by default: the caller information needs a stack trace per log line and was the largest cost of a log line. Enable it with `logCallerInformation: true` or per log line with `callerInformation: { forceCallerInformation: true }`
+
+### ⚡ Performance
+
+- Memory usage is read at most every 100 ms instead of for every log line (Bun about 0.8 µs, Node.js about 1.2 µs less per line)
+- Caller information: parsed call sites are cached; Node.js reads the frame through the CallSite API instead of formatting the stack (unless source maps or a custom `Error.prepareStackTrace` are active)
+
+### 🔒 Security
+
+- Function and file names in the caller information are sanitized: a computed function name with escape sequences was written raw to the terminal
+
+### 🐛 Fixed
+
+- A custom `Error.prepareStackTrace` that does not return a string no longer drops the log line ("Caller unknown!" instead of an internal error)
+- `Error.prepareStackTrace` and `Error.stackTraceLimit` are always restored, even if capturing the stack throws
+
+---
+
 ## [1.0.0-rc.1] – 2026-12-21
 
 Release candidate for 1.0.0: the public API is frozen. Published to npm with the dist-tag `next` (`npm install @pbrgld/loggify@next`).

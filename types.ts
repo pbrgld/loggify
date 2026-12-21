@@ -95,6 +95,8 @@ export interface BannerOptions {
     frame?: {
         color?: AnsiColorCodesOnlyDynamicTypes
     }
+    /** Renders the banner inside a context: buffered and written when the context is flushed (same options as console()) */
+    context?: LogConsoleOptions['context'];
 }
 
 /** Fixed or static log types  */
@@ -124,6 +126,7 @@ export interface ConstructorOptions {
     logLevel?: LogLevel;
     logTypeBadge?: LogTypeBadge;
     logTimestamp?: LogTimestampOptions;
+    /** Shows file, line and function of the caller (default: false; costs a stack trace per log line) */
     logCallerInformation?: boolean;
     /** Stack level of the caller shown in the caller information (default: 3 = the code calling console()) */
     callerStackLevel?: number;
@@ -145,6 +148,11 @@ export interface ConstructorOptions {
      * pipe, container log), on when FORCE_COLOR is set.
      */
     colors?: boolean;
+    /**
+     * Style templates by name, used as `[style:name]text[/style]` in messages, titles and banners.
+     * @example { file: "[emoji:upload] [ansi:bold][ansi:white][ansi:underline]" }
+     */
+    styles?: Record<string, string>;
 }
 
 /** Limits for context logging */

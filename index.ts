@@ -8,8 +8,9 @@ import { basename } from 'node:path';
 import { ansiCodes } from './ansi.js';
 import { emojis } from './emojis.js';
 import {
-    RESET, ansiOf, closeStyle, formatDate, formatDuration, formatTime, indentContinuation, padEndAnsiSafe, renderMarkup,
-    replaceAnsi, safeStringify, sanitize, sanitizeInline, sizeOf, truncateUtf8, wrapAnsi,
+    RESET, ansiOf, closeStyle, createStyleTemplate, expandStyles, formatDate, formatDuration, formatTime, indentContinuation,
+    padEndAnsiSafe, renderMarkup, replaceAnsi, safeStringify, sanitize, sanitizeInline, sizeOf, truncateUtf8, wrapAnsi,
+    type StyleTemplate,
 } from './format.js';
 import { GrafanaLokiClient } from './loki.js';
 import { compatibilityMode, detectColors, getStdoutSink, inspect, randomId, runtime, runtimeVersion, stripAnsi, writeStderr, type Sink } from './runtime.js';
@@ -75,12 +76,38 @@ interface ContextRecord {
 /**
  * Console class
  */
+const MEMORY_REFRESH_MS = 100;
+const CALLER_CACHE_SIZE = 1000;
+
+type CallerLocation = { function: string | null; file: string; fileName: string; line: number; column: number };
+
+const returnCallSites = (_: Error, callSites: NodeJS.CallSite[]) => callSites;
+const frameHolder: { stack?: unknown } = {};
+
+/** Parses a stack frame; function and file names are sanitized, as they can contain control characters (computed names) */
+function parseFrame(frame: string): CallerLocation | null {
+    const withFunction = /^\s*(?:at )?(.+?) \((.+):(\d+):(\d+)\)$/.exec(frame);
+    if (withFunction) {
+        const [, func, file, line, column] = withFunction;
+        return { function: sanitizeInline(stripAnsi(func!)), file: file!, fileName: sanitizeInline(stripAnsi(basename(file!))), line: Number(line), column: Number(column) };
+    }
+    const withoutFunction = /^\s*(?:at )?(.+):(\d+):(\d+)$/.exec(frame);
+    if (withoutFunction) {
+        const [, file, line, column] = withoutFunction;
+        return { function: null, file: file!, fileName: sanitizeInline(stripAnsi(basename(file!))), line: Number(line), column: Number(column) };
+    }
+    return null;
+}
+
 export class Loggify {
     private logLevel: LogLevel = 'full';
     private logTimestamp: boolean = true;
     private logTimestampType: string = 'time';
     private logTypeBadge: LogTypeBadge = 'emoji';
-    private logCallerInformation: boolean = true;
+    private logCallerInformation: boolean = false;
+    private memoryCache: { at: number; text: string } | undefined;
+    private readonly callerCache = new Map<string, CallerLocation | null>();
+    private readonly styles = new Map<string, StyleTemplate>();
     private logCallerCallStackLevel: number = 3;
     private logMemory: boolean = true;
     private syncOutput: boolean = false;
@@ -120,6 +147,7 @@ export class Loggify {
         if (Number.isInteger(options?.contextLimits?.maxCharsPerContext) && options!.contextLimits!.maxCharsPerContext! > 0) this.maxCharsPerContext = options!.contextLimits!.maxCharsPerContext!;
         if (typeof options?.logObjectSize === 'boolean') this.logObjectSize = options.logObjectSize;
         if (typeof options?.colors === 'boolean') this.colors = options.colors;
+        if (options?.styles) for (const [name, template] of Object.entries(options.styles)) this.defineStyle(name, template);
 
         // Output (info)
         if (options?.initSilent !== true) {
@@ -152,6 +180,22 @@ export class Loggify {
      */
     public get currentLogLevel(): LogLevel {
         return this.logLevel;
+    }
+
+    /**
+     * Defines (or replaces) a style template: `[style:name]text[/style]` then applies the whole template with one tag.
+     * The template is markup like in log messages: `[ansi:...]` styles and `[emoji:...]` icons.
+     * @example loggify.defineStyle("file", "[emoji:upload] [ansi:bold][ansi:white][ansi:underline]");
+     *          loggify.console("Saved [style:file]report.pdf[/style]");
+     */
+    defineStyle(name: string, template: string): this {
+        this.styles.set(name, createStyleTemplate(name, template));
+        return this;
+    }
+
+    /** Renders style templates, [ansi:...] and [emoji:...] markup */
+    private markup(str: string): string {
+        return renderMarkup(expandStyles(str, this.styles));
     }
 
     /** Method to set/change the log level */
@@ -284,9 +328,14 @@ export class Loggify {
 
     /** Memory usage segment */
     private renderMemory(): string {
+        // Reading the memory usage costs about as much as a whole log line: refresh at most every 100 ms
+        const now = performance.now();
+        if (this.memoryCache && now - this.memoryCache.at < MEMORY_REFRESH_MS) return this.memoryCache.text;
         const { heapUsed, heapTotal, rss } = process.memoryUsage();
         const { gray, cyan, brightBlue, white } = ansiCodes;
-        return `${gray}[${RESET}${cyan}${(heapUsed / 1048576).toFixed(2)}MB${RESET}${gray} of ${RESET}${brightBlue}${(heapTotal / 1048576).toFixed(2)}MB${RESET}${gray}|${RESET}${white}${(rss / 1048576).toFixed(2)}MB${RESET}${gray}]${RESET} `;
+        const text = `${gray}[${RESET}${cyan}${(heapUsed / 1048576).toFixed(2)}MB${RESET}${gray} of ${RESET}${brightBlue}${(heapTotal / 1048576).toFixed(2)}MB${RESET}${gray}|${RESET}${white}${(rss / 1048576).toFixed(2)}MB${RESET}${gray}]${RESET} `;
+        this.memoryCache = { at: now, text };
+        return text;
     }
 
     /** Returns the context of a log line and creates it on first use */
@@ -308,7 +357,7 @@ export class Loggify {
             context = { title, mode, color, start, end: start, logs: [], chars: 0, dropped: 0, loki: [] };
             this.logBuffer.set(id, context);
 
-            const name = closeStyle(renderMarkup(title ?? `contextId: ${sanitizeInline(String(id))}`));
+            const name = closeStyle(this.markup(title ?? `contextId: ${sanitizeInline(String(id))}`));
             const style = ansiOf(color);
             if (mode === 'full') context.logs.push(`${style}╔═══════════════< Context start: ${name}${RESET}\n`);
             else if (mode === 'startEnd') context.logs.push(`${style}<───────────────| Context start: ${name}${RESET}${style} |───────────────>${RESET}\n`);
@@ -388,7 +437,7 @@ export class Loggify {
                 const location = this.callerLocation(options?.callerInformation?.overwriteCallerStackLevel ?? this.logCallerCallStackLevel);
                 if (location) {
                     const functionInfo = location.function && !options?.callerInformation?.hideFunctionInfo ? `${ansiCodes.brightMagenta}(Func:${location.function})${RESET}` : '';
-                    callerInformation = `${ansiCodes.blue}${basename(location.file)}${RESET}:${ansiCodes.yellow}${location.line}${RESET}${functionInfo} `;
+                    callerInformation = `${ansiCodes.blue}${location.fileName}${RESET}:${ansiCodes.yellow}${location.line}${RESET}${functionInfo} `;
                 }
                 else callerInformation = `${ansiCodes.red}Caller unknown!${RESET} `;
             }
@@ -400,12 +449,12 @@ export class Loggify {
             let badge = '';
             if (options?.badge?.label) {
                 const { color, inverse, label } = options.badge;
-                badge = `${ansiOf(color)}${inverse ? `${ansiCodes.inverse} ` : ''}${closeStyle(renderMarkup(sanitizeInline(String(label))))}${inverse ? ' ' : ''}${RESET} `;
+                badge = `${ansiOf(color)}${inverse ? `${ansiCodes.inverse} ` : ''}${closeStyle(this.markup(sanitizeInline(String(label))))}${inverse ? ' ' : ''}${RESET} `;
             }
 
             // Render message
             if (message) {
-                message = closeStyle(renderMarkup(message));
+                message = closeStyle(this.markup(message));
 
                 // Metrics: prefix duration
                 if (options?.metrics?.start && options?.metrics?.end) {
@@ -482,7 +531,12 @@ export class Loggify {
      * styles continue on the next line and never leak into the frame.
      */
     banner(content: string | BannerContent, options?: BannerOptions) {
-        const width = Math.max(10, process.stdout.columns || 80);
+        // Inside a context the banner is buffered and rendered with the context when it is flushed
+        const contextId = options?.context?.id;
+        const context = contextId !== undefined && contextId !== '' ? this.openContext(contextId, options!.context!) : undefined;
+        const prefix = context?.mode === 'full' ? `${ansiOf(context.color)}║${RESET} ` : '';
+
+        const width = Math.max(10, (process.stdout.columns || 80) - (prefix ? 2 : 0));
         const frameStyle = ansiOf(options?.frame?.color ?? 'brightWhite') || ansiCodes.brightWhite;
         const border = `${frameStyle}│${RESET}`;
 
@@ -496,7 +550,7 @@ export class Loggify {
 
         // Title: centered, wrapped when wider than the frame
         if (banner.title) {
-            for (const line of wrapAnsi(renderMarkup(sanitizeInline(banner.title)), width - 2, true)) {
+            for (const line of wrapAnsi(this.markup(sanitizeInline(banner.title)), width - 2, true)) {
                 lines.push(`${border}${padEndAnsiSafe(line, width - 2, ' ', true)}${border}`);
             }
         }
@@ -509,14 +563,16 @@ export class Loggify {
                 .map((line) => line.replace(/^ +/, '').replaceAll('\t', '    '))
                 .join('\n');
             lines.push(frameSpacer);
-            for (const line of wrapAnsi(renderMarkup(description), width - 4, true)) {
+            for (const line of wrapAnsi(this.markup(description), width - 4, true)) {
                 lines.push(`${border} ${padEndAnsiSafe(line, width - 4)} ${border}`);
             }
             lines.push(frameSpacer);
         }
 
         lines.push(frameBottom);
-        this.write(`${lines.join('\n')}\n`);
+        const output = `${prefix}${lines.join(`\n${prefix}`)}\n`;
+        if (context) this.pushToContext(context, output);
+        else this.write(output);
     }
 
     /**
@@ -524,38 +580,57 @@ export class Loggify {
      * @param {number} depth Level of the stack to read: 1 = this method, 2 = console(), 3 = caller of console()
      * @returns {Object} Function, file, line and column, or null when the level does not exist
      */
-    private callerLocation(depth: number) {
+    private callerLocation(depth: number): CallerLocation | null {
         if (!Number.isInteger(depth) || depth < 1) return null;
 
-        // Capture only the frames that are needed
+        // Capture inline (no helper frame) and only the frames that are needed; frame 1 is this method.
+        // Node.js without source maps and with its default Error.prepareStackTrace uses the structured CallSite API
+        // (no formatting of the whole stack); Bun, and Node.js with source maps or a custom Error.prepareStackTrace,
+        // read the formatted stack so positions stay source-mapped.
+        // Error.prepareStackTrace and Error.stackTraceLimit are global: always restore them, even if capturing throws
+        let frame: string | undefined;
         const previousLimit = Error.stackTraceLimit;
-        Error.stackTraceLimit = depth + 1;
-        const stack = new Error().stack;
-        Error.stackTraceLimit = previousLimit;
-        if (!stack) return null;
-
-        // Find line number "depth" without splitting the whole stack
-        let start = 0;
-        for (let i = 0; i < depth; i++) {
-            start = stack.indexOf('\n', start) + 1;
-            if (start === 0) return null;
+        const previousPrepare = Error.prepareStackTrace;
+        try {
+            Error.stackTraceLimit = depth;
+            if (compatibilityMode && !process.sourceMapsEnabled && (previousPrepare === undefined || previousPrepare.name === 'ErrorPrepareStackTrace')) {
+                Error.prepareStackTrace = returnCallSites;
+                Error.captureStackTrace(frameHolder);
+                const callSites = frameHolder.stack;
+                frameHolder.stack = undefined;
+                if (Array.isArray(callSites)) frame = (callSites as NodeJS.CallSite[])[depth - 1]?.toString();
+            }
+            else {
+                // A custom Error.prepareStackTrace may return anything: only a string is a readable stack
+                const stack: unknown = new Error().stack;
+                if (typeof stack === 'string') {
+                    // Line 0 is "Error", line n is frame n; the line is the cache key, parseFrame strips "at "
+                    let start = 0;
+                    for (let i = 0; i < depth; i++) {
+                        start = stack.indexOf('\n', start) + 1;
+                        if (start === 0) break;
+                    }
+                    if (start > 0) {
+                        const end = stack.indexOf('\n', start);
+                        frame = stack.slice(start, end === -1 ? undefined : end);
+                    }
+                }
+            }
         }
-        const end = stack.indexOf('\n', start);
-        const line = stack.slice(start, end === -1 ? undefined : end).trim();
-
-        const withFunction = /^at (.+?) \((.+):(\d+):(\d+)\)$/.exec(line);
-        if (withFunction) {
-            const [, func, file, lineNum, colNum] = withFunction;
-            return { function: func!, file: file!, line: Number(lineNum), column: Number(colNum) };
+        finally {
+            if (Error.prepareStackTrace !== previousPrepare) Error.prepareStackTrace = previousPrepare;
+            Error.stackTraceLimit = previousLimit;
         }
+        if (frame === undefined) return null;
 
-        const withoutFunction = /^at (.+):(\d+):(\d+)$/.exec(line);
-        if (withoutFunction) {
-            const [, file, lineNum, colNum] = withoutFunction;
-            return { function: null, file: file!, line: Number(lineNum), column: Number(colNum) };
+        // Parsing and path handling are cached per call site; the frame text includes file, line and column
+        let location = this.callerCache.get(frame);
+        if (location === undefined) {
+            location = parseFrame(frame);
+            if (this.callerCache.size >= CALLER_CACHE_SIZE) this.callerCache.clear();
+            this.callerCache.set(frame, location);
         }
-
-        return null;
+        return location;
     }
 
     /**
@@ -575,7 +650,7 @@ export class Loggify {
         if (this.loki?.active) for (const entry of context.loki) this.loki.enqueue(entry.line, entry.labels, entry.ts);
 
         const style = ansiOf(context.color);
-        const name = closeStyle(renderMarkup(context.title ?? `contextID: ${sanitizeInline(String(contextId))}`));
+        const name = closeStyle(this.markup(context.title ?? `contextID: ${sanitizeInline(String(contextId))}`));
         const duration = formatDuration(context.end - context.start);
         let output = context.logs.join('');
 
