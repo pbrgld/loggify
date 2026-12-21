@@ -27,6 +27,8 @@ export const emojis = {
     finished: '🏁',
     upload: '🔺',
     download: '🔻',
+    file: '📄',
+    folder: '📁',
     fingerprint: '🫆 ',
     secure: '🔐',
     debug: '🐞',

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+    createStyleTemplate, expandStyles,
     activeStyle, formatDate, formatDuration, formatTime, indentContinuation, padEndAnsiSafe, renderMarkup, replaceAnsi,
     replaceEmojis, safeStringify, sanitize, sanitizeInline, sizeOf, truncateUtf8, wrapAnsi,
 } from '../../format.js';
@@ -227,5 +228,34 @@ describe('size and serialization', () => {
     test('safeStringify never throws', () => {
         const evil = { toJSON() { throw new Error('nope'); } };
         expect(safeStringify(evil)).toBe('"[Unserializable]"');
+    });
+});
+
+describe('style templates', () => {
+    const styles = new Map([
+        ['file', createStyleTemplate('file', '[emoji:upload] [ansi:bold][ansi:underline]')],
+        ['warn', createStyleTemplate('warn', '[ansi:yellow]')],
+    ]);
+
+    test('expands a style and ends it with [/style]', () => {
+        expect(expandStyles('a [style:file]x.pdf[/style] b', styles)).toBe('a [emoji:upload] [ansi:bold][ansi:underline]x.pdf[ansi:reset] b');
+    });
+
+    test('a nested style restores the outer styling, without repeating its emojis', () => {
+        expect(expandStyles('[style:warn]a [style:file]b[/style] c[/style]', styles))
+            .toBe('[ansi:yellow]a [emoji:upload] [ansi:bold][ansi:underline]b[ansi:reset][ansi:yellow] c[ansi:reset]');
+    });
+
+    test('unknown styles and a [/style] without open style stay text', () => {
+        expect(expandStyles('[style:nope]x[/style] [/style]', styles)).toBe('[style:nope]x[/style] [/style]');
+        expect(expandStyles('no tags', new Map())).toBe('no tags');
+    });
+
+    test('invalid names and templates are rejected, templates are sanitized', () => {
+        expect(() => createStyleTemplate('a b', '')).toThrow(TypeError);
+        expect(() => createStyleTemplate('x', 1 as unknown as string)).toThrow(TypeError);
+        expect(() => createStyleTemplate('x', '[style:y]')).toThrow(TypeError);
+        expect(createStyleTemplate('x', '\x1b]0;title\x07[ansi:red]').template).toBe(']0;title[ansi:red]');
+        expect(createStyleTemplate('x', '[emoji:star][ansi:red][ansi:bold]').restore).toBe('[ansi:red][ansi:bold]');
     });
 });

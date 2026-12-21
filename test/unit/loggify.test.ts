@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import Loggify, { Loggify as NamedLoggify, formatDuration, safeStringify, stringWidth, stripAnsi } from '../../index.js';
 import type { ConstructorOptions } from '../../index.js';
 
@@ -265,6 +265,29 @@ describe('caller information', () => {
 });
 
 describe('banner', () => {
+    test('a banner inside a context is buffered and framed by the context', () => {
+        const { logger, text } = capture({});
+        const id = logger.generateContextId();
+        logger.console('first', 'info', { context: { id, title: 'job' } });
+        logger.banner('Phase 1', { context: { id } });
+        expect(text()).toBe('');
+        logger.flush(id);
+        const lines = text().split('\n');
+        const top = lines.findIndex((line) => line.includes('╒'));
+        expect(lines[top]!.startsWith('║ ╒')).toBe(true);
+        expect(lines[top + 1]).toContain('Phase 1');
+        expect(lines.slice(top, top + 3).every((line) => line.startsWith('║ '))).toBe(true);
+        expect(text().indexOf('first')).toBeLessThan(text().indexOf('Phase 1'));
+    });
+
+    test('a banner in a discarded context is not written', () => {
+        const { logger, text } = capture({});
+        const id = logger.generateContextId();
+        logger.banner('secret', { context: { id, mode: 'startEnd' } });
+        logger.flush(id, { discardContextLog: true });
+        expect(text()).toBe('');
+    });
+
     test('every line has exactly the terminal width and styles never reach the frame', () => {
         const { logger, chunks } = capture();
         logger.banner({ title: '[emoji:star] Title', description: `[ansi:blue]${'long text '.repeat(30)}[ansi:reset]\n\t1. item` }, { frame: { color: 'red' } });
@@ -292,6 +315,74 @@ describe('API', () => {
         const { logger, text } = capture({ logCallerInformation: true, callerStackLevel: 0 });
         logger.console('x', 'info');
         expect(text()).toContain('Caller unknown!');
+    });
+
+    test('caller information is off by default and can be forced per log', () => {
+        const logger = new Loggify({ initSilent: true, logMemoryUsage: false });
+        const chunks: string[] = [];
+        (logger as unknown as { sink: { write(c: string): void; flush(): void } }).sink = { write: (c) => chunks.push(c), flush: () => {} };
+        const text = () => stripAnsi(chunks.join(''));
+        logger.console('plain', 'info');
+        expect(stripAnsi(text())).not.toContain('loggify.test.ts');
+        logger.console('forced', 'info', { callerInformation: { forceCallerInformation: true } });
+        expect(stripAnsi(text())).toMatch(/loggify\.test\.ts:\d+.*forced/);
+    });
+
+    test('repeated call sites resolve to the right line (cache)', () => {
+        const { logger, text } = capture({ logCallerInformation: true, logMemoryUsage: false });
+        for (let i = 0; i < 2; i++) logger.console(`loop ${i}`, 'info');
+        logger.console('other line', 'info');
+        const lines = stripAnsi(text()).trim().split('\n').map((line) => Number(/loggify\.test\.ts:(\d+)/.exec(line)?.[1]));
+        expect(lines[0]).toBe(lines[1]);
+        expect(lines[2]).toBe(lines[0]! + 1);
+    });
+
+    test('control characters in function names are not written to the terminal', () => {
+        const { logger, chunks } = capture({ logCallerInformation: true });
+        const name = 'evil\x1b[2Jname';
+        const holder = { [name]: function () { logger.console('x', 'info'); } };
+        holder[name]!();
+        const raw = chunks.join('');
+        expect(raw).not.toContain('\x1b[2J');
+        expect(stripAnsi(raw)).toContain('(Func:evil');
+    });
+
+    test('a custom Error.prepareStackTrace neither breaks logging nor is changed', () => {
+        const { logger, text } = capture({ logCallerInformation: true });
+        const custom = () => ({ notAString: true });
+        const previous = Error.prepareStackTrace;
+        Error.prepareStackTrace = custom;
+        const limit = Error.stackTraceLimit;
+        try {
+            logger.console('still logged', 'info');
+            expect(Error.prepareStackTrace).toBe(custom);
+            expect(Error.stackTraceLimit).toBe(limit);
+        } finally {
+            Error.prepareStackTrace = previous;
+        }
+        expect(text()).toContain('still logged');
+        expect(text()).toContain('Caller unknown!');
+    });
+
+    test('style templates from the constructor and defineStyle()', () => {
+        const { logger, chunks, text } = capture({ styles: { file: '[ansi:bold][ansi:underline]' } });
+        expect(logger.defineStyle('id', '[emoji:star] [ansi:cyan]')).toBe(logger);
+        logger.console('Saved [style:file]a.pdf[/style] [style:id]42[/style]', 'info');
+        expect(chunks.join('')).toContain('\x1b[1m\x1b[4ma.pdf\x1b[0m');
+        expect(text()).toContain('Saved a.pdf ⭐️ 42');
+        expect(() => logger.defineStyle('bad name', '')).toThrow(TypeError);
+    });
+
+    test('memory usage is refreshed at most every 100 ms', async () => {
+        const { logger, text } = capture({ logMemoryUsage: true });
+        const spy = spyOn(process, 'memoryUsage');
+        for (let i = 0; i < 50; i++) logger.console('x', 'info');
+        expect(spy).toHaveBeenCalledTimes(1);
+        await Bun.sleep(110);
+        logger.console('y', 'info');
+        expect(spy).toHaveBeenCalledTimes(2);
+        spy.mockRestore();
+        expect(stripAnsi(text())).toMatch(/\[[\d.]+MB of [\d.]+MB\|[\d.]+MB\]/);
     });
 
 });

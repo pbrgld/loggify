@@ -22,7 +22,7 @@ loggify.console("Hello world", "rocket");`,
 
     constructorNoMemCaller: `
 const loggify = new Loggify({
-  logCallerInformation: false,
+  logCallerInformation: true,
   logMemoryUsage: false,
   logTimestamp: { enabled: true, mode: "dateTime" },
 });
@@ -119,8 +119,64 @@ Long descriptions are wrapped at the terminal width, styles continue on the next
   { frame: { color: "red" } }
 );`,
 
-    caseCallerInformation: `
+    exampleGrafanaLoki: `
+// Local stand-in for Grafana Loki: prints the push requests exactly as Loki receives them
+const received: { stream: Record<string, string>; values: [string, string][] }[] = [];
+const loki = Bun.serve({
+  port: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname !== "/loki/api/v1/push") return Response.json({ version: "3.5.0", revision: "stand-in" });
+    received.push(...(await request.json()).streams);
+    return new Response(null, { status: 204 });
+  },
+});
+
+const loggify = new Loggify({
+  initSilent: true,
+  logTypeBadge: "tiny",
+  logMemoryUsage: false,
+  grafanaLoki: { hostname: "127.0.0.1", port: loki.port, isSecure: false, labels: { app: "shop", env: "prod" } },
+});
+loggify.console("Order 4711 created", "success", {}, { orderId: 4711, items: 3, total: 89.9 });
+loggify.console("Payment provider slow (2.4 s)", "warn");
+loggify.console("Payment failed: card declined", "error", { grafanaLoki: { labels: { team: "payments" } } });
+loggify.console("Only in the terminal", "info", { grafanaLoki: { doNotPush: true } });
+await loggify.close();
+loki.stop(true);
+
+const gray = "\\x1b[90m", cyan = "\\x1b[36m", reset = "\\x1b[0m";
+console.log(\`\\n\${gray}── received by Grafana Loki (POST /loki/api/v1/push) ──\${reset}\`);
+for (const { stream, values } of received) {
+  const labels = Object.entries(stream).map(([key, value]) => \`\${cyan}\${key}\${reset}=\"\${value}\"\`).join(", ");
+  for (const [, line] of values) console.log(\`{\${labels}}\\n  \${gray}\${line}\${reset}\`);
+}`,
+
+    exampleStyleTemplates: `
+const loggify = new Loggify({
+  initSilent: true,
+  logMemoryUsage: false,
+  styles: {
+    file: "[emoji:file] [ansi:bold][ansi:white][ansi:underline]",
+    id: "[ansi:cyan][ansi:italic]",
+  },
+});
+loggify.defineStyle("alert", "[emoji:warn] [ansi:yellow][ansi:bold]");
+loggify.console("Imported [style:file]customers.csv[/style] for tenant [style:id]4711[/style]", "success");
+loggify.console("[style:alert]Quota at 92% – order [style:id]A-1001[/style] still processing[/style]", "warn");`,
+
+    exampleBannerContext: `
 const loggify = new Loggify({ initSilent: true, logMemoryUsage: false });
+const id = loggify.generateContextId();
+loggify.console("Nightly import started", "init", { context: { id, title: "Nightly import" } });
+loggify.banner({ title: "Phase 1: Customers", description: "1,204 records from customers.csv" }, { context: { id }, frame: { color: "cyan" } });
+loggify.console("Customers imported", "success", { context: { id } });
+loggify.banner("Phase 2: Orders", { context: { id }, frame: { color: "cyan" } });
+loggify.console("Orders imported", "success", { context: { id } });
+loggify.flush(id);`,
+
+    caseCallerInformation: `
+const loggify = new Loggify({ initSilent: true, logCallerInformation: true, logMemoryUsage: false });
 
 function log(message: string) {
   loggify.console(message, "info", { callerInformation: { overwriteCallerStackLevel: 4 } });
@@ -234,13 +290,16 @@ function ansiToHtml(ansi: string): string {
     return html;
 }
 
+/** Every screenshot uses the same terminal width, so all images share one size and font scale in the README */
+const COLUMNS = 116;
 const CELL_WIDTH = 8.43;
 const LINE_HEIGHT = 20;
 const PADDING = 20;
 const TITLE_BAR = 32;
 
 function page(html: string, columns: number, lines: number): { html: string; width: number; height: number } {
-    const width = Math.ceil(Math.max(columns, 40) * CELL_WIDTH + PADDING * 2);
+    if (columns > COLUMNS) throw new Error(`Output is ${columns} columns wide, the terminal has ${COLUMNS}`);
+    const width = Math.ceil(COLUMNS * CELL_WIDTH + PADDING * 2);
     const height = Math.ceil(lines * LINE_HEIGHT + PADDING * 2 + TITLE_BAR);
     return {
         width,
@@ -266,7 +325,8 @@ function chromePath(): string {
 
 async function render(name: string, code: string, workDir: string, chrome: string): Promise<void> {
     const app = join(workDir, 'app.ts');
-    writeFileSync(app, `import Loggify from ${JSON.stringify(entry)};\n${code.trimStart()}\n`);
+    // Simulates a terminal of COLUMNS width (banners use the terminal width)
+    writeFileSync(app, `import Loggify from ${JSON.stringify(entry)};\nObject.defineProperty(process.stdout, "columns", { value: ${COLUMNS} });\n${code.trimStart()}\n`);
 
     const child = Bun.spawn([process.execPath, app], { cwd: workDir, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, FORCE_COLOR: '1', NO_COLOR: undefined } });
     const [output, errors, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
