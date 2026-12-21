@@ -32,12 +32,13 @@ Designed for developers who want more expressive and structured logs without sac
 
 - ⚡ **Zero dependencies** – lightweight and fast by design
 - 🧵 **Context-aware logging** – group related logs and flush them together
-- 🖨️ **Uses stdout instead of console.log** – for faster, cleaner output
+- 🖨️ **Uses stdout instead of console.log** (Bun, Node.js) – for faster, cleaner output
 - 🎨 **Styled text output** – control colors, formatting, and visibility
 - 🕵️ **Caller info support** – trace logs back to where they were triggered
 - 🕒 **Customizable timestamps** – add or remove as needed
 - 😎 **Emoji-based or text-based tags** – switch as you like
 - 🔌 **Native Grafana Loki Support** - go beyond console logging and push your logs to GrafanaLoki
+- 🌐 **Browser support** – the same API logs to the browser console (styles, native objects, contexts, banners); bundlers such as Vite/SvelteKit pick the browser build automatically. See [Browser support](#-browser-support-sveltekit-vite-).
 - 🔧 **Built natively for Bun (>= 1.5)** – uses Bun's native APIs (`Bun.inspect`, `Bun.stringWidth`, `Bun.stripANSI`, `Bun.randomUUIDv7`). On Node.js (>= 22) Loggify detects the runtime and activates a compatibility mode with Node.js fallbacks – same API, same output.
 
 ## ⚙️ Installation
@@ -55,6 +56,8 @@ bun add @pbrgld/loggify
 ```bash
 npm install @pbrgld/loggify
 ```
+
+> 📦 **Package format:** ES module with TypeScript declarations, zero dependencies. Use `import` – `require()` works on Bun and on Node.js ≥ 22.12. Server and browser builds are selected through the `exports` conditions of `package.json`, see [Browser support](#-browser-support-sveltekit-vite-).
 
 ## 🧩 Use in Your Code
 
@@ -528,6 +531,122 @@ loggify.flush(id);
 
 > 🧠 **Note:** Emojis with a variation selector (e.g. ⚠️, ⏱️) are rendered one or two cells wide depending on the terminal. Loggify measures them with two cells, like modern terminals; in terminals that draw them narrower the right frame border can shift by one cell.
 
+### 🌐 Browser support (SvelteKit, Vite, …)
+
+Loggify runs in the browser with the same API: what you log on the server appears in the terminal, what you log on the client appears in the browser console – styled, with native objects and with the console method of its log type. You do not need a plugin and no `if (browser)`: the package ships two builds and your bundler selects the right one.
+
+| Where the code runs | Build | Output |
+|---|---|---|
+| Bun, Node.js, SvelteKit server (`+page.server.ts`, `hooks.server.ts`, SSR) | `dist/index.js` (`default` condition) | terminal (stdout) |
+| Browser bundle of Vite/SvelteKit, webpack, esbuild, Rollup, Parcel | `dist/browser.js` (`browser` condition) | browser console (DevTools) |
+| Browser without bundler (import map, CDN) | `@pbrgld/loggify/browser` | browser console (DevTools) |
+
+#### SvelteKit example
+
+Written for SvelteKit 3 and Svelte 5 (runes). One logger for both sides, e.g. in `src/lib/logger.ts`:
+
+```ts
+import Loggify from "@pbrgld/loggify";
+import { browser, dev } from "$app/env"; // SvelteKit 2: "$app/environment"
+
+export const loggify = new Loggify({
+  initSilent: true,
+  // the browser console is visible to every visitor: keep it quiet in production
+  logLevel: browser && !dev ? "minimal" : "full",
+});
+```
+
+```ts
+// src/routes/+page.server.ts – runs on the server: terminal
+import { loggify } from "#lib/logger.js"; // SvelteKit 2: "$lib/logger"
+
+export function load() {
+  loggify.console("Page data loaded", "success", {}, { route: "/" });
+}
+```
+
+```ts
+// src/hooks.server.ts – one context per request: terminal
+import type { Handle } from "@sveltejs/kit/hooks"; // SvelteKit 2: "@sveltejs/kit"
+import { loggify } from "#lib/logger.js";
+
+export const handle: Handle = async ({ event, resolve }) => {
+  const context = { id: loggify.generateContextId(), title: `${event.request.method} ${event.url.pathname}` };
+  loggify.console("Request received", "info", { context });
+  const response = await resolve(event);
+  loggify.console(`Status ${response.status}`, "success", { context });
+  loggify.flush(context.id);
+  return response;
+};
+```
+
+```svelte
+<!-- src/routes/+page.svelte – runs in the browser: DevTools console -->
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { loggify } from "#lib/logger.js";
+
+  let cart = $state({ items: 2, total: 49.9 });
+
+  onMount(() => loggify.console("Client mounted", "info", {}, { route: "/" }));
+  $effect(() => {
+    loggify.console(`Cart total ${cart.total}`, "debug", {}, $state.snapshot(cart));
+  });
+</script>
+```
+
+During server-side rendering the module runs on the server (terminal), after hydration in the browser (console). `loggify.runtime` tells you where: `"bun"`, `"node"` or `"browser"`. In `vite dev` this works the same way; Vite also mirrors `console.warn`/`console.error` of the browser to the terminal.
+
+> 💡 **Objects are live references:** the browser console shows an object when you expand it, with its current, not its logged value – this applies to every object, a `$state` object additionally appears as `Proxy(Object)`. Pass `$state.snapshot(value)` (or `structuredClone(value)` for plain objects) to log the value of that moment.
+
+Without a bundler:
+
+```html
+<script type="module">
+  import Loggify from "https://esm.sh/@pbrgld/loggify/browser";
+  const loggify = new Loggify({ initSilent: true });
+  loggify.console("Hello from the browser", "rocket");
+</script>
+```
+
+#### What it looks like
+
+The log type selects the console method – `error` → `console.error`, `warn`/`warning` → `console.warn`, `info` → `console.info`, `debug` → `console.debug`, everything else → `console.log` – so the level filter of DevTools works. Badges, timestamps and colors look like in the terminal:
+
+![Browser: log types and badges](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/browserLogTypes.png)
+
+Colors, styles, style templates, badges and caller information (file, line and function of the calling module):
+
+![Browser: styles and caller information](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/browserStyles.png)
+
+Objects are passed to the console as they are, so DevTools shows them expandable (shown expanded):
+
+![Browser: native objects](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/browserObject.png)
+
+A context is written as **one** console entry, with the most severe method of its lines (here `warn`, because the context contains a warning) – banners included. A discarded context writes nothing:
+
+![Browser: context with banner](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/browserContext.png)
+
+Banners are 80 characters wide in the console:
+
+![Browser: banner](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/browserBanner.png)
+
+#### Differences to the terminal
+
+| Feature | Browser |
+|---|---|
+| Colors and styles | CSS (`%c`), colors chosen for the light and the dark DevTools theme; `colors: false` writes plain text |
+| Objects | native and expandable; the size line is written as in the terminal (`logObjectSize`) |
+| Memory usage | JavaScript heap of the page in Chromium browsers (`performance.memory`), nothing in Firefox and Safari |
+| Banner width | 80 characters (the console has no columns); emojis can shift the right border, as their width depends on the font |
+| Caller information | works – tested in Chrome, stack format of Firefox and Safari supported; shows the served file (in production builds the bundled chunk), so keep it off in production |
+| Output | written immediately with one console call per line or context (`syncOutput` has no effect) |
+| Grafana Loki | **not supported**: the credentials would be visible to every visitor. Send client logs through an endpoint of your own server |
+
+> 🔐 **Security in the browser:** logged text is never used as format string – it is always passed as a `%s` value, so `%c`, `%s` or `%o` inside a message can neither style nor hide output. CSS is only built from Loggify's fixed palette, never from logged text, so a message cannot load an URL through CSS (`background:url(…)`). Remember that every visitor can open the console: do not log tokens or personal data, and use `logLevel: "minimal"` (or `"off"`) in production.
+
+> 💡 **Tip:** DevTools shows the file and line of the `console` call on the right side of every entry. Vite adds dependencies to the DevTools ignore list in development, so the link points to your code; otherwise add `@pbrgld/loggify` to *Settings → Ignore list*.
+
 ### Output, limits and security
 
 - **Output:** log lines of one tick (max. 64 KB) are written with one synchronous write at the end of the tick. Nothing is lost on `process.exit()`, a slow reader slows the logger down instead of filling the memory, and a closed reader (`app | head`, EPIPE) never crashes the application. If you mix Loggify with `console.log()` and need the exact order, use `new Loggify({ syncOutput: true })`.
@@ -535,13 +654,15 @@ loggify.flush(id);
 - **Context limits:** `contextLimits: { maxContexts: 1000, maxLogsPerContext: 10000, maxCharsPerContext: 1048576 }` (defaults) protect the memory when contexts are never flushed. The oldest context is flushed automatically; lines above the limit are counted and reported at flush. Loki lines of a context are sent when the context is flushed and dropped when it is discarded.
 - **Objects:** rendered up to `objectDepth` levels (default: 10), arrays up to 100 items. Getters are never executed; circular references, `BigInt`, errors and `toJSON()` are handled. `logObjectSize: false` hides the size line and saves one serialization. Loggify never throws.
 - **Terminal injection:** control characters in messages, badge labels and context titles are neutralized (only color/style codes are kept). Line breaks inside a message are indented, so they cannot forge a new log line.
+- **Browser console:** see [Browser support](#-browser-support-sveltekit-vite-) – no format string injection, CSS only from a fixed palette, Grafana Loki disabled.
 
 ### Development
 
 ```bash
 bun run typecheck   # TypeScript 7
-bun test            # unit and end-to-end tests
-bun run test:e2e    # builds dist/ and runs the end-to-end tests on Bun and Node.js
+bun run build       # dist/ for Bun and Node.js, plus dist/browser.js for browsers
+bun test            # unit and end-to-end tests (incl. headless Chrome when installed)
+bun run test:e2e    # builds dist/ and runs the end-to-end tests on Bun, Node.js and the browser build
 bun run screenshots # regenerates the README screenshots in documentation/ (needs Google Chrome or CHROME_PATH)
 ```
 
@@ -628,11 +749,13 @@ Loggify is heading for its first stable release. The following features are alre
 
   Instead of repeating icons and styles like `[ansi:bold][ansi:underline]` every time, define a template once and use **semantic tags** like `[style:file]` or `[style:alert]` – nested styles included. See [Style templates](#style-templates).
 
-#### 🧭 Planned Features
+- **🌐 Browser Support**
 
-- **🌐 Browser Support**  
-  Currently, Loggify is optimized for **Bun** and **Node.js** environments.  
-  Future versions will bring compatibility with modern browsers and frontend workflows.
+  ![Implemented](https://img.shields.io/badge/status-implemented-brightgreen?style=flat-square)
+
+  The same API logs to the browser console: styles as CSS, native objects, DevTools level filter, contexts and banners. Bundlers (Vite/SvelteKit, webpack, esbuild, Rollup) pick the browser build automatically. See [Browser support](#-browser-support-sveltekit-vite-).
+
+#### 🧭 Planned Features
 
 - **🛰️ Native AWS CloudWatch Integration**  
   Zero-dependency log forwarding by directly interacting with the AWS CloudWatch Logs API – high performance and full control while staying aligned with Loggify’s lightweight architecture.

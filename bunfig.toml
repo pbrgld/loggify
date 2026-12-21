@@ -2,3 +2,5 @@
 # Per-file minimum: `bun test --coverage` fails when any file drops below these values.
 # runtime.ts is the lowest file because its Node.js branches only run in the end-to-end subprocesses.
 coverageThreshold = { lines = 0.75, functions = 0.75 }
+# Build output (dist/browser.js is imported by the browser tests) is not source code
+coveragePathIgnorePatterns = ["dist/**"]

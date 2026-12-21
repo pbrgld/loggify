@@ -4,6 +4,49 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [1.0.0-rc.3] – 2026-12-21
+
+Third release candidate: browser support. The same API logs to the terminal on the server and to the browser console on the client; bundlers select the build automatically (no plugin, e.g. for SvelteKit). Published to npm with the dist-tag `next`.
+
+### ✨ Added
+
+- Browser build `dist/browser.js`, selected through the `browser` condition of `package.json` (Vite/SvelteKit, webpack, esbuild, Rollup) or imported as `@pbrgld/loggify/browser` without a bundler
+  - ANSI styles become CSS (`%c`), objects are passed natively (expandable in DevTools)
+  - The log type selects the console method (`error`, `warn`, `info`, `debug`, `log`), so the DevTools level filter works
+  - A context is written as one console entry with the most severe method of its lines (dropped lines included); the setup output is one entry as well
+  - Caller information reads V8, Firefox and Safari stack frames; URLs lose their query (`app.ts?t=…`); `Error.stackTraceLimit` is not created where the engine has none
+  - Memory usage shows the JavaScript heap in Chromium browsers
+  - Grafana Loki is refused in the browser (credentials would be public); no request is sent
+- `LoggifyRuntime` type; `loggify.runtime` can be `"browser"`
+- README: browser and SvelteKit documentation with screenshots; examples for SvelteKit 3.5 / Svelte 5.63 (runes, `$app/env`, `#lib`, request context in `hooks.server.ts`, `$state.snapshot`), verified with `svelte-check`, `vite dev` and adapter-node
+
+### ⚠️ Changed
+
+- `loggify.runtime` is typed `'bun' | 'node' | 'browser'` (was `'bun' | 'node'`)
+- A message and its object are written together (one write, one context entry); `maxLogsPerContext` counts them as one entry
+
+### 🐛 Fixed
+
+- Contexts without a title use the same label at start and end (`contextId: …`; the end said `contextID: …`)
+- `flush()` of a context whose lines were all filtered by the log level returns `false` without an error; before, every request of a hook like `handle` with `info` lines and `logLevel: "minimal"` logged "Context ID … does not exist". Unknown IDs still report the error
+
+### 📦 Package
+
+- `exports`: `browser` condition, subpath `./browser` and `./package.json`; `typesVersions` for TypeScript with `moduleResolution: node10`
+- `sideEffects: false`, `homepage`, `bugs`, `repository.type: git`, `publishConfig.access`; `CHANGELOG.md` is part of the package
+- CI checks the package with publint and bundles it for the browser (`bun build --target=browser`)
+
+### 🔒 Security
+
+- Browser console: logged text is never the format string (always a `%s` value), so `%c`/`%s`/`%o` in a message cannot style, hide or forge output; CSS is built only from a fixed palette and numbers, never from logged text (no `url()` requests)
+- The browser build is checked to contain no Node.js, Bun or Loki code
+
+### ⚡ Performance
+
+- Server path with the default options unchanged (benchmark: within the measuring noise); with caller information (off by default) about 0.1 µs per line slower on Bun (+3 to 7 %) and +1 to 2 % on Node.js; the browser build is under 10 KB minified and gzipped
+
+---
+
 ## [1.0.0-rc.2] – 2026-12-21
 
 Second release candidate: faster defaults (faster than `console.log()` on Bun and Node.js), style templates and banners inside contexts. Published to npm with the dist-tag `next`.
@@ -128,19 +171,9 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 ### ✨ Added
 
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
-
 - You can now get the current log level that your instnace of loggify is set to
 
 ## [0.5.5] – 2026-05-06
-
-### 🗑️ Deprecated (removed in 1.0.0)
-
-- Options `loglevel` and `defaultCallerCallStackLevel`
-- Class methods `logInit`, `getCallerLocation`, `flattenObject`, `replaceAnsi`, `stripAnsi`, `replaceEmojis`, `padEndAnsiSafe`, `stringWidth`, `getLocalDateString`, `getLocalTimeString`, `formatDuration`, `getObjectSize`, `splitTextByNewLineLength`, `safeStringify`, `grafanaLokiAuthorizationHeader`
-- `GrafanaLoki` fields `connection` and `serverInfo`, `context.logs`
 
 ### 🐛 Fixed
 
@@ -149,10 +182,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 ## [0.5.4] – 2026-05-01
 
 ### ✨ Added
-
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
 
 - Enhanced callerInformation options on console method to hide information for specific log line or force it when globally enabled or disabled
 - Added new feature on console method to render a badge that comes in quite handy if you want to show combind logging of services or namespaces in one console. Define label and set color and inverse to immitate badge look-like
@@ -169,10 +198,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 ### ✨ Added
 
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
-
 - Added logType mapping when initializing Loggify letting you use logType emojis on console level and overwriting with what ever value in GrafanaLoki log level
 
 ### 🧼 Improved
@@ -182,12 +207,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 ---
 
 ## [0.5.1] – 2025-08-15
-
-### 🗑️ Deprecated (removed in 1.0.0)
-
-- Options `loglevel` and `defaultCallerCallStackLevel`
-- Class methods `logInit`, `getCallerLocation`, `flattenObject`, `replaceAnsi`, `stripAnsi`, `replaceEmojis`, `padEndAnsiSafe`, `stringWidth`, `getLocalDateString`, `getLocalTimeString`, `formatDuration`, `getObjectSize`, `splitTextByNewLineLength`, `safeStringify`, `grafanaLokiAuthorizationHeader`
-- `GrafanaLoki` fields `connection` and `serverInfo`, `context.logs`
 
 ### 🐛 Fixed
 
@@ -199,10 +218,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 ### ✨ Added
 
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
-
 - Loggify banner method allows to render a banner - a frame containing a title and description
 
 ---
@@ -210,10 +225,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 ## [0.4.1] – 2025-07-31
 
 ### ✨ Added
-
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
 
 - Emoji 🙂 "smiley"
 
@@ -227,10 +238,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 ### ✨ Added
 
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
-
 - When using the caller information you can now disable the function information
 
 ### ⚠️ Breaking
@@ -243,10 +250,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 ## [0.3.3] – 2025-07-28
 
 ### ✨ Added
-
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
 
 - Emoji ✨ "create"
 - Emoji ➕ "add"
@@ -264,10 +267,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 ### ✨ Added
 
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
-
 - Emoji 🔺 "upload"
 - Emoji 🔻 "download"
 - Emoji 🫆 "fingerprint"
@@ -278,12 +277,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 - Accidently had typescript ^5 in peerDependencies causing some conflicts/warnings when installing Loggify to projects
 
-### 🗑️ Deprecated (removed in 1.0.0)
-
-- Options `loglevel` and `defaultCallerCallStackLevel`
-- Class methods `logInit`, `getCallerLocation`, `flattenObject`, `replaceAnsi`, `stripAnsi`, `replaceEmojis`, `padEndAnsiSafe`, `stringWidth`, `getLocalDateString`, `getLocalTimeString`, `formatDuration`, `getObjectSize`, `splitTextByNewLineLength`, `safeStringify`, `grafanaLokiAuthorizationHeader`
-- `GrafanaLoki` fields `connection` and `serverInfo`, `context.logs`
-
 ### 🐛 Fixed
 
 - Fixed space on some emojis being rendered to close to the next information
@@ -292,12 +285,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 ## [0.2.3] – 2025-07-21
 
-### 🗑️ Deprecated (removed in 1.0.0)
-
-- Options `loglevel` and `defaultCallerCallStackLevel`
-- Class methods `logInit`, `getCallerLocation`, `flattenObject`, `replaceAnsi`, `stripAnsi`, `replaceEmojis`, `padEndAnsiSafe`, `stringWidth`, `getLocalDateString`, `getLocalTimeString`, `formatDuration`, `getObjectSize`, `splitTextByNewLineLength`, `safeStringify`, `grafanaLokiAuthorizationHeader`
-- `GrafanaLoki` fields `connection` and `serverInfo`, `context.logs`
-
 ### 🐛 Fixed
 
 - Error => ReferenceError: \_\_filename is not defined
@@ -305,12 +292,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 ---
 
 ## [0.2.2] – 2025-07-21
-
-### 🗑️ Deprecated (removed in 1.0.0)
-
-- Options `loglevel` and `defaultCallerCallStackLevel`
-- Class methods `logInit`, `getCallerLocation`, `flattenObject`, `replaceAnsi`, `stripAnsi`, `replaceEmojis`, `padEndAnsiSafe`, `stringWidth`, `getLocalDateString`, `getLocalTimeString`, `formatDuration`, `getObjectSize`, `splitTextByNewLineLength`, `safeStringify`, `grafanaLokiAuthorizationHeader`
-- `GrafanaLoki` fields `connection` and `serverInfo`, `context.logs`
 
 ### 🐛 Fixed
 
@@ -322,10 +303,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 ### ✨ Added
 
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
-
 - GrafanaLoki support for REST API Authorization has been implemented, supporting basic as well as bearer token
 
 ---
@@ -336,10 +313,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 ### ✨ Added
 
-- Named exports `Loggify`, `formatDuration`, `safeStringify`, `stringWidth`, `stripAnsi`
-- Options `logLevel` and `callerStackLevel`
-- GitHub Actions CI: Bun 1.5.0/latest, Node.js 22/24/26, Linux/macOS, typecheck, build, unit and end-to-end tests with coverage floor, package smoke test
-
 - ![implemented](https://img.shields.io/badge/status-implemented-brightgreen) ![beta](https://img.shields.io/badge/stability-beta-yellow)  
   **Native Grafana Loki Integration** via HTTP Push API – no dependencies required
 
@@ -347,12 +320,6 @@ Release candidate for 1.0.0: the public API is frozen. Published to npm with the
 
 - Added indentation to the JSON object to move it more away from the left border
 - Introduced "logTypeBadge" with modes: "off", "tiny", "mini", "full"
-
-### 🗑️ Deprecated (removed in 1.0.0)
-
-- Options `loglevel` and `defaultCallerCallStackLevel`
-- Class methods `logInit`, `getCallerLocation`, `flattenObject`, `replaceAnsi`, `stripAnsi`, `replaceEmojis`, `padEndAnsiSafe`, `stringWidth`, `getLocalDateString`, `getLocalTimeString`, `formatDuration`, `getObjectSize`, `splitTextByNewLineLength`, `safeStringify`, `grafanaLokiAuthorizationHeader`
-- `GrafanaLoki` fields `connection` and `serverInfo`, `context.logs`
 
 ### 🐛 Fixed
 

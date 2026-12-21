@@ -232,6 +232,43 @@ describe('contexts', () => {
         expect(text()).not.toContain('two');
         expect(logger.flush('c1')).toBe(false);
     });
+
+    test('a context whose lines were all filtered by the log level flushes silently', () => {
+        const { logger, text } = capture({ logLevel: 'minimal' });
+        logger.console('request start', 'info', { context: { id: 'req', title: 'GET /' } });
+        logger.console('status 200', 'success', { context: { id: 'req' } });
+        expect(logger.flush('req')).toBe(false);
+        expect(text()).toBe('');
+        // Remembered once: a second flush of the same ID is an error again
+        expect(logger.flush('req')).toBe(false);
+        expect(text()).toContain('does not exist in log buffer');
+    });
+
+    test('an unknown context ID still reports an error', () => {
+        const { logger, text } = capture({ logLevel: 'minimal' });
+        expect(logger.flush('typo')).toBe(false);
+        expect(text()).toContain('Context ID "typo" does not exist in log buffer!');
+    });
+
+    test('a context with filtered and visible lines is rendered normally', () => {
+        const { logger, text } = capture({ logLevel: 'minimal' });
+        logger.console('hidden', 'info', { context: { id: 'mix' } });
+        logger.console('visible', 'warn', { context: { id: 'mix' } });
+        expect(logger.flush('mix')).toBe(true);
+        expect(text()).toContain('visible');
+        expect(text()).not.toContain('hidden');
+        expect(text()).not.toContain('does not exist');
+    });
+
+    test('remembered filtered contexts are bounded by maxContexts', () => {
+        const { logger, text } = capture({ logLevel: 'minimal', contextLimits: { maxContexts: 2 } });
+        for (const id of ['f1', 'f2', 'f3']) logger.console('x', 'info', { context: { id } });
+        expect((logger as unknown as { filteredContexts: Set<string> }).filteredContexts.size).toBe(2);
+        expect(logger.flush('f3')).toBe(false);
+        expect(text()).toBe('');
+        expect(logger.flush('f1')).toBe(false);
+        expect(text()).toContain('Context ID "f1" does not exist');
+    });
 });
 
 describe('caller information', () => {
@@ -362,6 +399,36 @@ describe('API', () => {
         }
         expect(text()).toContain('still logged');
         expect(text()).toContain('Caller unknown!');
+    });
+
+    test('Firefox/Safari stack frames and URLs with a query are read (browser)', () => {
+        const { logger, text } = capture({ logCallerInformation: true });
+        const previous = Error.prepareStackTrace;
+        Error.prepareStackTrace = () => [
+            'callerLocation@http://localhost:5173/node_modules/.vite/deps/@pbrgld_loggify.js?v=1a2b:900:5',
+            'console@http://localhost:5173/node_modules/.vite/deps/@pbrgld_loggify.js?v=1a2b:800:9',
+            'importCustomers@http://localhost:5173/src/routes/+page.svelte?t=1700000000#x:42:7',
+        ].join('\n');
+        try {
+            logger.console('from Firefox', 'info');
+            logger.console('anonymous', 'info', { callerInformation: { overwriteCallerStackLevel: 1 } });
+        } finally {
+            Error.prepareStackTrace = previous;
+        }
+        expect(text()).toContain('+page.svelte:42(Func:importCustomers) from Firefox');
+        expect(text()).toContain('@pbrgld_loggify.js:900(Func:callerLocation) anonymous');
+    });
+
+    test('a path with "?" or "#" is not cut (only URLs have a query)', () => {
+        const { logger, text } = capture({ logCallerInformation: true });
+        const previous = Error.prepareStackTrace;
+        Error.prepareStackTrace = () => 'Error\n    at a (/x.js:1:1)\n    at b (/x.js:1:1)\n    at c (/home/dev/C#/app?.ts:3:4)';
+        try {
+            logger.console('path', 'info');
+        } finally {
+            Error.prepareStackTrace = previous;
+        }
+        expect(text()).toContain('app?.ts:3(Func:c) path');
     });
 
     test('style templates from the constructor and defineStyle()', () => {

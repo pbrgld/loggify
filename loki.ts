@@ -111,6 +111,26 @@ async function readBody(response: Response): Promise<string> {
     }
 }
 
+/**
+ * Builds the JSON log line of a console() call for Loki. A line above the size limit is shortened and stays valid JSON:
+ * first the object is replaced by its size, then the message is truncated.
+ */
+export function buildLokiLine(message: string | undefined, objectJson: string | undefined, contextId: string | symbol | undefined, maxBytes: number): string {
+    const contextPart = contextId !== undefined ? `,"contextId":${JSON.stringify(String(contextId))}` : '';
+    const build = (msg: string | undefined, obj: string | undefined) =>
+        `{${msg !== undefined ? `"message":${JSON.stringify(msg)}` : '"message":null'}${obj !== undefined ? `,"object":${obj}` : ''}${contextPart}}`;
+
+    let line = build(message, objectJson);
+    if (line.length * 3 <= maxBytes || Buffer.byteLength(line) <= maxBytes) return line;
+
+    const truncatedObject = objectJson !== undefined ? `{"truncated":true,"bytes":${Buffer.byteLength(objectJson)}}` : undefined;
+    line = build(message, truncatedObject);
+    if (Buffer.byteLength(line) <= maxBytes) return line;
+
+    const overhead = Buffer.byteLength(build('', truncatedObject)) + 64;
+    return build(truncateUtf8(message ?? '', Math.max(0, maxBytes - overhead)), truncatedObject);
+}
+
 export class GrafanaLokiClient {
     readonly baseUrl: string = '';
     readonly authorization: string;

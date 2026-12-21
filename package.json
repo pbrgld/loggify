@@ -1,28 +1,47 @@
 {
   "name": "@pbrgld/loggify",
-  "description": "A lightweight, dependency-free logging library for Bun.js and Node.js – featuring emoji support, styled output, contextual logging, and high-performance stdout logging.",
+  "description": "A lightweight, dependency-free logger for Bun.js, Node.js and the browser – featuring emoji support, styled output, contextual logging, banners and high-performance stdout logging.",
   "license": "MIT",
-  "version": "1.0.0-rc.2",
-  "module": "dist/index.js",
+  "version": "1.0.0-rc.3",
   "author": {
     "name": "Paul Bergold",
     "email": "paul@bergold.online",
     "url": "https://github.com/pbrgld"
   },
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "browser": "./dist/browser.js",
       "default": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/browser.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "browser": [
+        "./dist/index.d.ts"
+      ]
     }
   },
+  "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "repository": {
-    "type": "github",
+    "type": "git",
     "url": "git+https://github.com/pbrgld/loggify.git"
+  },
+  "homepage": "https://github.com/pbrgld/loggify#readme",
+  "bugs": {
+    "url": "https://github.com/pbrgld/loggify/issues"
   },
   "keywords": [
     "context",
@@ -38,7 +57,13 @@
     "ANSI",
     "GrafanaLoki",
     "emojis",
-    "banner"
+    "banner",
+    "browser",
+    "devtools",
+    "sveltekit",
+    "node.js",
+    "typescript",
+    "zero-dependency"
   ],
   "type": "module",
   "engines": {
@@ -48,7 +73,7 @@
   "scripts": {
     "dev": "bun --watch --no-clear-screen ./development.ts",
     "prebuild": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && bun scripts/build-browser.ts",
     "typecheck": "tsc",
     "test": "bun test",
     "test:unit": "bun test test/unit",
@@ -62,6 +87,7 @@
     "@types/bun": "^1.5.0",
     "typescript": "^7"
   },
-  "dependencies": {},
-  "peerDependencies": {}
+  "publishConfig": {
+    "access": "public"
+  }
 }

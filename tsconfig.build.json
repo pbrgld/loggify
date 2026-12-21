@@ -6,5 +6,5 @@
     "outDir": "./dist",
     "declarationDir": "./dist"
   },
-  "include": ["ansi.ts", "emojis.ts", "format.ts", "index.ts", "loki.ts", "runtime.ts", "types.ts"]
+  "include": ["ansi.ts", "emojis.ts", "format.ts", "index.ts", "loki.ts", "runtime.ts", "sink.ts", "text.ts", "types.ts"]
 }

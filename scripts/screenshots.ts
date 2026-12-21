@@ -1,7 +1,10 @@
 /**
  * Generates the README screenshots in documentation/ from real Loggify output.
- * Every scenario runs as app.ts in a separate Bun process with colors forced; its ANSI output is converted to HTML
- * (terminal cell grid, dark theme) and rendered to PNG with headless Chrome.
+ * Every terminal scenario runs as app.ts in a separate Bun process with colors forced; its ANSI output is converted to
+ * HTML (terminal cell grid, dark theme) and rendered to PNG with headless Chrome.
+ * Every browser scenario runs the browser build (dist/browser.js, run `bun run build` first) in headless Chrome: the
+ * console calls are recorded and drawn in a console panel styled like Chrome DevTools (dark theme), with the CSS of
+ * the %c values exactly as Loggify passed it.
  *
  * Usage: bun run screenshots [scenario ...]
  * Chrome: set CHROME_PATH when Google Chrome is not installed in the default location.
@@ -12,6 +15,7 @@ import { join } from 'node:path';
 
 const root = join(import.meta.dir, '..');
 const entry = join(root, 'index.ts');
+const browserBundle = join(root, 'dist', 'browser.js');
 const outputDir = join(root, 'documentation');
 
 /** Scenarios: file name in documentation/ and the code of app.ts (`Loggify` is imported) */
@@ -190,6 +194,64 @@ function importCustomers() {
 importCustomers();`,
 };
 
+/** Browser scenarios: code of app.js in the page (`Loggify` is imported from the browser build) */
+const browserScenarios: Record<string, string> = {
+    browserLogTypes: `
+const loggify = new Loggify({ initSilent: true, logMemoryUsage: false });
+loggify.console("Checkout loaded", "success");
+loggify.console("3 items in the cart", "info");
+loggify.console("Cart state restored from localStorage", "debug");
+loggify.console("Payment provider slow (2.4 s)", "warn");
+loggify.console("Payment failed: card declined", "error");
+const badges = new Loggify({ initSilent: true, logMemoryUsage: false, logTypeBadge: "full" });
+badges.console('Same types with logTypeBadge: "full"', "success");
+badges.console("Shipping costs calculated", "info");
+badges.console("Coupon expired", "warn");`,
+
+    browserStyles: `
+const loggify = new Loggify({
+  initSilent: true,
+  logCallerInformation: true,
+  styles: { product: "[emoji:star] [ansi:bold][ansi:cyan]", price: "[ansi:green][ansi:bold]" },
+});
+function addToCart() {
+  loggify.console("Added [style:product]Riding boots[/style] for [style:price]129.90 €[/style]", "add");
+}
+addToCart();
+loggify.console("[ansi:underline]Colors[ansi:reset], [ansi:italic]styles[ansi:reset] and [ansi:red][ansi:inverse] badges [ansi:reset] as in the terminal [emoji:heartGreen]", "rocket");
+loggify.console("Order", "info", { badge: { label: "A-1001", color: "orange", inverse: true } });`,
+
+    browserObject: `
+const loggify = new Loggify({ initSilent: true, logMemoryUsage: false });
+loggify.console("API response", "download", {}, {
+  id: 42,
+  name: "Loggify",
+  active: true,
+  tags: ["bun", "browser", "zero-dependency"],
+  owner: { name: "Paul", since: 2025 },
+});`,
+
+    browserContext: `
+const loggify = new Loggify({ initSilent: true, logMemoryUsage: false });
+const id = loggify.generateContextId();
+loggify.console("Checkout started", "init", { context: { id, title: "Checkout", start: performance.now() - 412.7 } });
+loggify.banner({ title: "Payment", description: "Card ending 4242" }, { context: { id }, frame: { color: "cyan" } });
+loggify.console("Payment provider slow (2.4 s)", "warn", { context: { id } });
+loggify.console("Order created", "success", { context: { id } }, { orderId: 4711, total: 129.9 });
+loggify.flush(id);
+
+const discarded = loggify.generateContextId();
+loggify.console("Not shown: discarded on success", "info", { context: { id: discarded } });
+loggify.flush(discarded, { discardContextLog: true });`,
+
+    browserBanner: `
+const loggify = new Loggify({ initSilent: true });
+loggify.banner(
+  { title: "[ansi:bold]Shop client ready[ansi:reset]", description: "[ansi:cyan]Build[ansi:reset] 2026.12.21 · [ansi:cyan]Locale[ansi:reset] de-DE · [ansi:cyan]API[ansi:reset] https://api.example.com" },
+  { frame: { color: "green" } }
+);`,
+};
+
 /** Terminal theme */
 const theme = {
     background: '#1e1f29',
@@ -346,15 +408,123 @@ async function render(name: string, code: string, workDir: string, chrome: strin
     console.log(`documentation/${name}.png  ${lines.length} lines`);
 }
 
+/** Page of a browser scenario: records the console calls, runs app.js and draws the calls as a console panel */
+function browserPage(width: number): string {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:transparent}
+.window{width:${width}px;box-sizing:border-box;background:#282828;border-radius:10px;overflow:hidden;font:12px system-ui,-apple-system,"Segoe UI",sans-serif;color:#e3e3e3}
+.bar{height:${TITLE_BAR}px;display:flex;align-items:center;gap:8px;padding:0 14px;background:#3c3c3c}
+.bar i{width:12px;height:12px;border-radius:50%;display:block}
+.bar span{margin-left:14px;color:#c7c7c7}
+.tabs{display:flex;gap:18px;padding:0 12px;height:28px;align-items:center;border-bottom:1px solid #4a4a4a;color:#c7c7c7}
+.tabs b{color:#e3e3e3;font-weight:400;border-bottom:2px solid #7cacf8;padding:6px 0 5px}
+.filter{display:flex;gap:10px;padding:0 12px;height:26px;align-items:center;border-bottom:1px solid #4a4a4a;color:#9aa0a6}
+.filter u{text-decoration:none;flex:1;background:#202124;border-radius:3px;padding:2px 8px;color:#80868b}
+.row{display:flex;gap:6px;padding:3px 12px 3px 8px;border-bottom:1px solid #3a3a3a;font:13px/18px Menlo,"SF Mono",Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.row .icon{width:14px;flex:none;text-align:center}
+.row.warn{background:#413c26;color:#ffd88c;border-color:#665500}
+.row.error{background:#4e3534;color:#f9dedc;border-color:#8c1d18}
+.row.debug .icon::before{content:""}
+.row.warn .icon::before{content:"⚠";color:#ffc94d}
+.row.error .icon::before{content:"✖";color:#f28b82}
+.obj{display:inline-block;vertical-align:top}
+.k{color:#c58af9}.s{color:#f28b54}.n{color:#9980ff}.b{color:#9980ff}.p{color:#e3e3e3}
+.prompt{padding:3px 12px 6px 28px;color:#7cacf8;font:13px/18px Menlo,monospace}
+</style></head><body><div class="window" id="window"><div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span>DevTools – localhost:5173</span></div>
+<div class="tabs"><span>Elements</span><b>Console</b><span>Sources</span><span>Network</span><span>Application</span></div>
+<div class="filter"><span>⊘</span><span>top ▾</span><u>Filter</u><span>All levels ▾</span></div>
+<div id="console"></div><div class="prompt">›</div></div>
+<script>
+const rows = [];
+for (const method of ['log', 'debug', 'info', 'warn', 'error']) console[method] = (...args) => rows.push({ method, args });
+
+const esc = (text) => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+function preview(value) {
+    if (typeof value === 'string') return '<span class="s">"' + esc(value) + '"</span>';
+    if (typeof value === 'number' || typeof value === 'boolean') return '<span class="n">' + value + '</span>';
+    if (Array.isArray(value)) return '<span class="p">Array(' + value.length + ')</span>';
+    if (value && typeof value === 'object') return '<span class="p">{…}</span>';
+    return '<span class="p">' + esc(String(value)) + '</span>';
+}
+function inline(value) {
+    if (Array.isArray(value)) return '(' + value.length + ') [' + value.map(preview).join(', ') + ']';
+    return '{' + Object.entries(value).map(([key, item]) => '<span class="k">' + esc(key) + '</span>: ' + preview(item)).join(', ') + '}';
+}
+/** An object as DevTools shows it after expanding it once */
+function objectHtml(value) {
+    const lines = Object.entries(value).map(([key, item]) => '  <span class="k">' + esc(key) + '</span>: ' + (item && typeof item === 'object' ? '▶ ' + inline(item) : preview(item)));
+    return '<span class="obj">▼ ' + inline(value) + '\\n' + lines.join('\\n') + '</span>';
+}
+function render() {
+    const target = document.getElementById('console');
+    for (const { method, args } of rows) {
+        let html = '', css = '', index = 1;
+        const format = String(args[0]);
+        for (let i = 0; i < format.length; i++) {
+            if (format[i] === '%' && 'cso'.includes(format[i + 1])) {
+                const specifier = format[++i];
+                const value = args[index++];
+                if (specifier === 'c') css = value;
+                else if (specifier === 's') { const span = document.createElement('span'); span.style.cssText = css; span.textContent = value; html += span.outerHTML; }
+                else html += objectHtml(value);
+            }
+            else html += esc(format[i]);
+        }
+        target.insertAdjacentHTML('beforeend', '<div class="row ' + method + '"><span class="icon"></span><div>' + html + '</div></div>');
+    }
+    document.body.dataset.height = String(Math.ceil(document.getElementById('window').getBoundingClientRect().height));
+}
+import('/app.js').then(render, (error) => { document.body.dataset.error = String(error); });
+</script></body></html>`;
+}
+
+async function renderBrowser(name: string, code: string, workDir: string, chrome: string): Promise<void> {
+    if (!existsSync(browserBundle)) throw new Error('dist/browser.js missing: run `bun run build` first');
+    const width = Math.ceil(COLUMNS * CELL_WIDTH + PADDING * 2);
+    const app = `import Loggify from '/browser.js';\n${code.trimStart()}\n`;
+    const server = Bun.serve({
+        port: 0,
+        fetch(request) {
+            const { pathname } = new URL(request.url);
+            if (pathname === '/browser.js') return new Response(Bun.file(browserBundle), { headers: { 'Content-Type': 'text/javascript' } });
+            if (pathname === '/app.js') return new Response(app, { headers: { 'Content-Type': 'text/javascript' } });
+            return new Response(browserPage(width), { headers: { 'Content-Type': 'text/html' } });
+        },
+    });
+    try {
+        const url = `http://127.0.0.1:${server.port}/`;
+        const flags = ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--virtual-time-budget=3000'];
+        // First run: height of the panel
+        const measure = Bun.spawn([chrome, ...flags, `--window-size=${width},2000`, '--dump-dom', url], { stdout: 'pipe', stderr: 'ignore' });
+        const dom = await new Response(measure.stdout).text();
+        await measure.exited;
+        const failed = /data-error="([^"]*)"/.exec(dom);
+        if (failed) throw new Error(`${name}: scenario failed: ${failed[1]}`);
+        const height = Number(/data-height="(\d+)"/.exec(dom)?.[1]);
+        if (!height) throw new Error(`${name}: page did not render`);
+
+        const target = join(outputDir, `${name}.png`);
+        const shot = Bun.spawn([chrome, ...flags, '--force-device-scale-factor=2', '--default-background-color=00000000', `--window-size=${width},${height}`, `--screenshot=${target}`, url], { stdout: 'ignore', stderr: 'pipe' });
+        if (await shot.exited !== 0) throw new Error(`${name}: Chrome failed\n${await new Response(shot.stderr).text()}`);
+        console.log(`documentation/${name}.png  browser`);
+    } finally {
+        server.stop(true);
+    }
+}
+
+const allScenarios = { ...scenarios, ...browserScenarios };
 const selected = process.argv.slice(2);
-const names = selected.length > 0 ? selected : Object.keys(scenarios);
-const unknown = names.filter((name) => !(name in scenarios));
+const names = selected.length > 0 ? selected : Object.keys(allScenarios);
+const unknown = names.filter((name) => !(name in allScenarios));
 if (unknown.length > 0) throw new Error(`Unknown scenario(s): ${unknown.join(', ')}`);
 
 const workDir = mkdtempSync(join(tmpdir(), 'loggify-screenshots-'));
 try {
     const chrome = chromePath();
-    for (const name of names) await render(name, scenarios[name]!, workDir, chrome);
+    for (const name of names) {
+        if (name in browserScenarios) await renderBrowser(name, browserScenarios[name]!, workDir, chrome);
+        else await render(name, scenarios[name]!, workDir, chrome);
+    }
 } finally {
     rmSync(workDir, { recursive: true, force: true });
 }

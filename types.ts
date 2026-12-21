@@ -16,6 +16,9 @@ import { emojis } from './emojis.js';
  */
 export type LogLevel = 'off' | 'minimal' | 'full';
 
+/** Runtime Loggify is executed by: Bun (native), Node.js (compatibility mode) or a browser (browser build) */
+export type LoggifyRuntime = 'bun' | 'node' | 'browser';
+
 /** Timestamp mode for logging */
 export type LogTimestampMode = 'time' | 'dateTime';
 
