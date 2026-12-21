@@ -39,6 +39,8 @@ export interface StyleTemplate {
 }
 
 const STYLE_NAME = /^[\w-]+$/;
+/** Maximum nesting of styles: every [/style] repeats the open styles, so the depth bounds the output (untrusted text) */
+const MAX_STYLE_DEPTH = 16;
 const STYLE_TAGS = /\[style:([\w-]+)\]|\[\/style\]/g;
 
 /** Validates and prepares a style template (see Loggify.defineStyle) */
@@ -52,7 +54,8 @@ export function createStyleTemplate(name: string, template: string): StyleTempla
 
 /**
  * Expands [style:name] markup into the template of the style; [/style] ends the innermost open style and restores the
- * styling of the outer one. Unknown styles and a [/style] without open style are kept as text.
+ * styling of the outer one. Unknown styles, a [/style] without open style and styles nested deeper than 16 levels are
+ * kept as text.
  */
 export function expandStyles(str: string, styles: ReadonlyMap<string, StyleTemplate>): string {
     if (styles.size === 0 || !str.includes('[style:')) return str;
@@ -60,7 +63,7 @@ export function expandStyles(str: string, styles: ReadonlyMap<string, StyleTempl
     return str.replace(STYLE_TAGS, (match, name: string | undefined) => {
         if (name !== undefined) {
             const style = styles.get(name);
-            if (!style) return match;
+            if (!style || open.length >= MAX_STYLE_DEPTH) return match;
             open.push(style);
             return style.template;
         }

@@ -251,6 +251,15 @@ describe('style templates', () => {
         expect(expandStyles('no tags', new Map())).toBe('no tags');
     });
 
+    test('nesting is limited to 16 levels, so crafted input cannot blow up the output', () => {
+        const input = '[style:warn]x'.repeat(50_000) + '[/style]'.repeat(50_000);
+        const start = performance.now();
+        const output = expandStyles(input, styles);
+        expect(performance.now() - start).toBeLessThan(500);
+        expect(output.length).toBeLessThan(input.length * 2);
+        expect(expandStyles('[style:warn]'.repeat(17), styles).endsWith('[ansi:yellow][style:warn]')).toBe(true);
+    });
+
     test('invalid names and templates are rejected, templates are sanitized', () => {
         expect(() => createStyleTemplate('a b', '')).toThrow(TypeError);
         expect(() => createStyleTemplate('x', 1 as unknown as string)).toThrow(TypeError);

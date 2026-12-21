@@ -10,7 +10,7 @@ Second release candidate: faster defaults (faster than `console.log()` on Bun an
 
 ### ✨ Added
 
-- Style templates: define a combination of icons and styles once (`styles` constructor option or `defineStyle()`) and use it with `[style:name]text[/style]`; nested styles restore the outer styling
+- Style templates: define a combination of icons and styles once (`styles` constructor option or `defineStyle()`) and use it with `[style:name]text[/style]`; nested styles (up to 16 levels) restore the outer styling
 - Emojis `file` (📄) and `folder` (📁)
 - Banners inside contexts: `banner(content, { context: { id } })` buffers the banner with the context and renders it inside the context frame on flush
 

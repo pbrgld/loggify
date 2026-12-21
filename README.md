@@ -189,7 +189,7 @@ loggify.console("[style:alert]Quota at 92% – order [style:id]A-1001[/style] st
 ![Output: style templates](https://raw.githubusercontent.com/pbrgld/loggify/main/documentation/exampleStyleTemplates.png)
 
 - A template is markup like in any message: `[ansi:...]` styles and `[emoji:...]` icons. Names may contain letters, digits, `_` and `-`.
-- `[/style]` ends the innermost style. Nested styles are supported: after `[/style]` the styling of the outer style continues (its emojis are not repeated).
+- `[/style]` ends the innermost style. Nested styles are supported (up to 16 levels): after `[/style]` the styling of the outer style continues (its emojis are not repeated).
 - Style templates work in messages, context titles, custom badges and banners. Unknown styles stay visible as text, so a typo is easy to spot.
 
 ### Log type badge
