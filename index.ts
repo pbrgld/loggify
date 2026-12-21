@@ -2,9 +2,9 @@
  * ^Console class
  * This is a common library that handels all console operations. It's purpose is to provide a fast and powerful package
  * of methods and features that allows to go from zero to hero in no time using standards accross all projects.
- * Loggify runs natively on Bun; on Node.js the compatibility mode is used (see runtime.ts).
+ * Loggify runs natively on Bun; on Node.js the compatibility mode is used (see runtime.ts). The browser build uses this
+ * file as well, with runtime.browser.ts and loki.browser.ts in place of runtime.ts and loki.ts.
  */
-import { basename } from 'node:path';
 import { ansiCodes } from './ansi.js';
 import { emojis } from './emojis.js';
 import {
@@ -12,11 +12,15 @@ import {
     padEndAnsiSafe, renderMarkup, replaceAnsi, safeStringify, sanitize, sanitizeInline, sizeOf, truncateUtf8, wrapAnsi,
     type StyleTemplate,
 } from './format.js';
-import { GrafanaLokiClient } from './loki.js';
-import { compatibilityMode, detectColors, getStdoutSink, inspect, randomId, runtime, runtimeVersion, stripAnsi, writeStderr, type Sink } from './runtime.js';
+import { GrafanaLokiClient, buildLokiLine } from './loki.js';
+import {
+    compatibilityMode, detectColors, getStdoutSink, inspect, memoryUsage, nativeObjects, randomId, runtime, runtimeVersion, stripAnsi,
+    terminalColumns, useCallSites, writeStderr, type Sink,
+} from './runtime.js';
+import type { OutputLevel, OutputPart } from './sink.js';
 import type {
     BannerContent, BannerOptions, ConstructorOptions, ContextMode, FlushOptions, GrafanaLoki, GrafanaLokiEntry,
-    GrafanaLokiLabels, LogConsoleOptions, LogLevel, LogType, LogTypeBadge,
+    GrafanaLokiLabels, LogConsoleOptions, LogLevel, LoggifyRuntime, LogType, LogTypeBadge,
 } from './types.js';
 
 export type * from './types.js';
@@ -36,7 +40,23 @@ function defaultLineLevel(type: LogType | undefined): number {
 //TODO: Prepare everything to make everything v1.0.0 ready
 //TODO: Constructor: implement default ANSI default color&style
 
+/** Console method of a log type in the browser (DevTools level filter); the terminal ignores it */
+function outputLevel(type: LogType | undefined): OutputLevel {
+    if (type === undefined) return 'log';
+    if (type === 'error') return 'error';
+    if (type === 'warn' || type === 'warning') return 'warn';
+    if (type === 'info') return 'info';
+    if (type === 'debug') return 'debug';
+    return 'log';
+}
+
+/** Severity of console methods: a context is written with the most severe method of its lines */
+const OUTPUT_SEVERITY: Record<OutputLevel, number> = { debug: 0, log: 1, info: 1, warn: 2, error: 3 };
+
 /** Numeric log levels: a line is rendered when its level is lower than or equal to the instance level */
+/** Firefox and Safari have no Error.stackTraceLimit: never create it there */
+const HAS_STACK_TRACE_LIMIT = 'stackTraceLimit' in Error;
+
 const LEVEL_RANK: Record<LogLevel, number> = { off: 0, minimal: 1, full: 2 };
 
 /** Indentation of continuation lines and rendered objects */
@@ -66,7 +86,12 @@ interface ContextRecord {
     color: string;
     start: number;
     end: number;
-    logs: string[];
+    /** Rendered output; an array holds native objects (browser) */
+    logs: Array<string | OutputPart[]>;
+    /** TRUE when logs holds native objects */
+    native: boolean;
+    /** Console method the context is written with: the most severe of its lines */
+    level: OutputLevel;
     chars: number;
     dropped: number;
     /** Lines for GrafanaLoki; sent when the context is flushed, dropped when it is discarded */
@@ -79,23 +104,48 @@ interface ContextRecord {
 const MEMORY_REFRESH_MS = 100;
 const CALLER_CACHE_SIZE = 1000;
 
-type CallerLocation = { function: string | null; file: string; fileName: string; line: number; column: number };
+type CallerLocation = {
+    function: string | null;
+    file: string;
+    fileName: string;
+    line: number;
+    column: number;
+    /** Rendered caller information, with and without function: cached with the location */
+    text: string | undefined;
+    textWithoutFunction: string | undefined;
+};
 
 const returnCallSites = (_: Error, callSites: NodeJS.CallSite[]) => callSites;
 const frameHolder: { stack?: unknown } = {};
 
-/** Parses a stack frame; function and file names are sanitized, as they can contain control characters (computed names) */
+/** Caller information segment: file, line and (optionally) function */
+function renderCaller(location: CallerLocation, withFunction: boolean): string {
+    const functionInfo = withFunction && location.function ? `${ansiCodes.brightMagenta}(Func:${location.function})${RESET}` : '';
+    return `${ansiCodes.blue}${location.fileName}${RESET}:${ansiCodes.yellow}${location.line}${RESET}${functionInfo} `;
+}
+
+/** File name of a path or URL; the query and hash of a URL (e.g. "app.ts?t=1700000000") are removed */
+function fileNameOf(file: string): string {
+    const path = /^[a-z][\w+.-]*:\/\//i.test(file) ? file.replace(/[?#].*$/, '') : file;
+    return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+}
+
+/**
+ * Parses a stack frame: V8/Bun ("at func (file:1:2)", "at file:1:2") and Firefox/Safari ("func@file:1:2") format.
+ * Function and file names are sanitized, as they can contain control characters (computed names).
+ */
 function parseFrame(frame: string): CallerLocation | null {
+    const location = (func: string | undefined, file: string, line: string, column: string): CallerLocation =>
+        ({ function: func ? sanitizeInline(stripAnsi(func)) : null, file, fileName: sanitizeInline(stripAnsi(fileNameOf(file))), line: Number(line), column: Number(column), text: undefined, textWithoutFunction: undefined });
+
     const withFunction = /^\s*(?:at )?(.+?) \((.+):(\d+):(\d+)\)$/.exec(frame);
-    if (withFunction) {
-        const [, func, file, line, column] = withFunction;
-        return { function: sanitizeInline(stripAnsi(func!)), file: file!, fileName: sanitizeInline(stripAnsi(basename(file!))), line: Number(line), column: Number(column) };
+    if (withFunction) return location(withFunction[1], withFunction[2]!, withFunction[3]!, withFunction[4]!);
+    if (!/^\s*at /.test(frame)) {
+        const gecko = /^(.*?)@(.+):(\d+):(\d+)$/.exec(frame);
+        if (gecko) return location(gecko[1], gecko[2]!, gecko[3]!, gecko[4]!);
     }
     const withoutFunction = /^\s*(?:at )?(.+):(\d+):(\d+)$/.exec(frame);
-    if (withoutFunction) {
-        const [, file, line, column] = withoutFunction;
-        return { function: null, file: file!, fileName: sanitizeInline(stripAnsi(basename(file!))), line: Number(line), column: Number(column) };
-    }
+    if (withoutFunction) return location(undefined, withoutFunction[1]!, withoutFunction[2]!, withoutFunction[3]!);
     return null;
 }
 
@@ -118,12 +168,14 @@ export class Loggify {
     private logObjectSize: boolean = true;
     private colors: boolean = detectColors();
     private logBuffer = new Map<string | symbol, ContextRecord>();
+    /** Contexts whose lines were all below the log level: flush() returns false for them without an error */
+    private filteredContexts = new Set<string | symbol>();
     private badgeCache = new Map<string, string>();
     private sink: Sink = getStdoutSink();
     private loki: GrafanaLokiClient | undefined;
 
-    /** Runtime Loggify is executed by: 'bun' (native) or 'node' (compatibility mode) */
-    public readonly runtime = runtime;
+    /** Runtime Loggify is executed by: 'bun' (native), 'node' (compatibility mode) or 'browser' (browser build) */
+    public readonly runtime: LoggifyRuntime = runtime;
 
     /**
      * Initializing the log class to be used over console.log, as it should hopefully be faster and less resource
@@ -162,9 +214,11 @@ export class Loggify {
 
     /** Logs the current initialization and setup of Loggify; called from the constructor */
     private printInit() {
-        const opts: LogConsoleOptions = { logLevel: 'off', callerInformation: { overwriteCallerStackLevel: this.logCallerCallStackLevel + 2 }, grafanaLoki: { doNotPush: true } };
+        // Buffered in a frameless context: one write, i.e. one entry in the browser console
+        const id = Symbol('init');
+        const opts: LogConsoleOptions = { logLevel: 'off', callerInformation: { overwriteCallerStackLevel: this.logCallerCallStackLevel + 2 }, grafanaLoki: { doNotPush: true }, context: { id, mode: 'off' } };
         this.console(`╭ Loggify (@pbrgld/loggify) loaded [ansi:reset]`, `init`, opts);
-        this.console(`├─── Runtime: [ansi:magenta]${runtime} ${runtimeVersion}[ansi:reset] ${compatibilityMode ? '[ansi:yellow](compatibility mode)[ansi:reset]' : '[ansi:green](native)[ansi:reset]'}`, undefined, opts);
+        this.console(`├─── Runtime: [ansi:magenta]${runtime} ${runtimeVersion}[ansi:reset] ${runtime === 'browser' ? '[ansi:green](browser build)[ansi:reset]' : compatibilityMode ? '[ansi:yellow](compatibility mode)[ansi:reset]' : '[ansi:green](native)[ansi:reset]'}`, undefined, opts);
         this.console(`├─── Colors: [ansi:magenta]${this.colors}[ansi:reset]`, undefined, opts);
         this.console(`├─── Log level: [ansi:magenta]${this.logLevel}[ansi:reset]`, undefined, opts);
         this.console(`├─── Log timestamp: [ansi:magenta]${this.logTimestamp}[ansi:reset]`, undefined, opts);
@@ -173,6 +227,7 @@ export class Loggify {
         this.console(`├─── Log caller information: [ansi:magenta]${this.logCallerInformation}[ansi:reset]`, undefined, opts);
         this.console(`├─── Default caller information level: [ansi:magenta]${this.logCallerCallStackLevel}[ansi:reset]`, undefined, opts);
         this.console(`╰─── Log memory usage: [ansi:magenta]${this.logMemory}[ansi:reset]`, undefined, opts);
+        if (this.logBuffer.has(id)) this.flushContext(id, false);
     }
 
     /**
@@ -280,6 +335,7 @@ export class Loggify {
      */
     async close(): Promise<boolean> {
         for (const id of [...this.logBuffer.keys()]) this.flushContext(id, false, 'flushed on close');
+        this.filteredContexts.clear();
         this.sink.flush();
         return this.loki ? this.loki.close() : true;
     }
@@ -331,9 +387,11 @@ export class Loggify {
         // Reading the memory usage costs about as much as a whole log line: refresh at most every 100 ms
         const now = performance.now();
         if (this.memoryCache && now - this.memoryCache.at < MEMORY_REFRESH_MS) return this.memoryCache.text;
-        const { heapUsed, heapTotal, rss } = process.memoryUsage();
+        // The browser reports the JavaScript heap only (Chromium), other browsers report nothing
+        const usage = memoryUsage();
         const { gray, cyan, brightBlue, white } = ansiCodes;
-        const text = `${gray}[${RESET}${cyan}${(heapUsed / 1048576).toFixed(2)}MB${RESET}${gray} of ${RESET}${brightBlue}${(heapTotal / 1048576).toFixed(2)}MB${RESET}${gray}|${RESET}${white}${(rss / 1048576).toFixed(2)}MB${RESET}${gray}]${RESET} `;
+        const rss = usage?.rss !== undefined ? `${gray}|${RESET}${white}${(usage.rss / 1048576).toFixed(2)}MB${RESET}` : '';
+        const text = usage ? `${gray}[${RESET}${cyan}${(usage.heapUsed / 1048576).toFixed(2)}MB${RESET}${gray} of ${RESET}${brightBlue}${(usage.heapTotal / 1048576).toFixed(2)}MB${RESET}${rss}${gray}]${RESET} ` : '';
         this.memoryCache = { at: now, text };
         return text;
     }
@@ -354,8 +412,9 @@ export class Loggify {
             const color = options.color ?? 'orange';
             const title = options.title === undefined ? undefined : sanitizeInline(String(options.title));
             const start = options.start ?? now;
-            context = { title, mode, color, start, end: start, logs: [], chars: 0, dropped: 0, loki: [] };
+            context = { title, mode, color, start, end: start, logs: [], native: false, level: 'debug', chars: 0, dropped: 0, loki: [] };
             this.logBuffer.set(id, context);
+            this.filteredContexts.delete(id);
 
             const name = closeStyle(this.markup(title ?? `contextId: ${sanitizeInline(String(id))}`));
             const style = ansiOf(color);
@@ -368,18 +427,31 @@ export class Loggify {
         return context;
     }
 
-    /** Adds output to a context, respecting the line limit */
-    private pushToContext(context: ContextRecord, output: string): void {
-        if (context.logs.length < this.maxLogsPerContext && context.chars + output.length <= this.maxCharsPerContext) {
-            context.logs.push(output);
-            context.chars += output.length;
-        }
-        else context.dropped++;
+    /** Remembers a context that only received filtered lines, bounded like the open contexts */
+    private rememberFilteredContext(id: string | symbol): void {
+        if (this.filteredContexts.has(id)) return;
+        if (this.filteredContexts.size >= this.maxContexts) this.filteredContexts.delete(this.filteredContexts.values().next().value!);
+        this.filteredContexts.add(id);
     }
 
-    /** Writes output to stdout */
-    private write(output: string): void {
-        this.sink.write(this.colors ? output : stripAnsi(output));
+    /** Adds output to a context, respecting the line limit */
+    private pushToContext(context: ContextRecord, output: string | OutputPart[], level: OutputLevel): void {
+        const chars = typeof output === 'string' ? output.length : output.reduce((sum, part) => sum + (typeof part === 'string' ? part.length : 0), 0);
+        if (context.logs.length < this.maxLogsPerContext && context.chars + chars <= this.maxCharsPerContext) {
+            context.logs.push(output);
+            context.chars += chars;
+            if (typeof output !== 'string') context.native = true;
+        }
+        else context.dropped++;
+        // Dropped lines count too: a context with a dropped error is still written as an error
+        if (OUTPUT_SEVERITY[level] > OUTPUT_SEVERITY[context.level]) context.level = level;
+    }
+
+    /** Writes output to stdout (browser: to the console with the method of the level) */
+    private write(output: string | OutputPart[], level: OutputLevel): void {
+        let chunk: string | OutputPart[] = output;
+        if (!this.colors) chunk = typeof output === 'string' ? stripAnsi(output) : output.map((part) => (typeof part === 'string' ? stripAnsi(part) : part));
+        this.sink.write(chunk, level);
         if (this.syncOutput) this.sink.flush();
     }
 
@@ -397,7 +469,11 @@ export class Loggify {
         try {
             // Log level control: explicit line level, otherwise derived from the log type
             const lineLevel = options?.logLevel !== undefined && Object.hasOwn(LEVEL_RANK, options.logLevel) ? LEVEL_RANK[options.logLevel] : defaultLineLevel(type);
-            if (lineLevel > LEVEL_RANK[this.logLevel]) return false;
+            if (lineLevel > LEVEL_RANK[this.logLevel]) {
+                const filteredId = options?.context?.id;
+                if (filteredId !== undefined && filteredId !== '' && !this.logBuffer.has(filteredId)) this.rememberFilteredContext(filteredId);
+                return false;
+            }
 
             // Auto-Handle Object as a message and check message for a string
             let message: string;
@@ -436,8 +512,9 @@ export class Loggify {
             if ((this.logCallerInformation || options?.callerInformation?.forceCallerInformation) && !options?.callerInformation?.hideCallerInformation) {
                 const location = this.callerLocation(options?.callerInformation?.overwriteCallerStackLevel ?? this.logCallerCallStackLevel);
                 if (location) {
-                    const functionInfo = location.function && !options?.callerInformation?.hideFunctionInfo ? `${ansiCodes.brightMagenta}(Func:${location.function})${RESET}` : '';
-                    callerInformation = `${ansiCodes.blue}${location.fileName}${RESET}:${ansiCodes.yellow}${location.line}${RESET}${functionInfo} `;
+                    // Rendered once per call site (the location is cached)
+                    if (options?.callerInformation?.hideFunctionInfo) callerInformation = location.textWithoutFunction ??= renderCaller(location, false);
+                    else callerInformation = location.text ??= renderCaller(location, true);
                 }
                 else callerInformation = `${ansiCodes.red}Caller unknown!${RESET} `;
             }
@@ -453,6 +530,8 @@ export class Loggify {
             }
 
             // Render message
+            let output = '';
+            let parts: OutputPart[] | undefined;
             if (message) {
                 message = closeStyle(this.markup(message));
 
@@ -464,31 +543,38 @@ export class Loggify {
                     message = `${ansiCodes.gray}[${RESET}${ansiCodes.magenta}Duration: ${RESET}${formatDuration(options.metrics.duration)}${ansiCodes.gray}]${RESET} ${message}`;
                 }
 
-                const line = `${contextFrame}${typeTag}${timestamp}${memory}${badge}${callerInformation}${indentContinuation(message, contextFrame + INDENT)}\n`;
-                if (context) this.pushToContext(context, line);
-                else this.write(line);
+                output = `${contextFrame}${typeTag}${timestamp}${memory}${badge}${callerInformation}${indentContinuation(message, contextFrame + INDENT)}\n`;
             }
 
-            // Render object
+            // Render object (written together with its message: one entry in the browser console)
             let objectJson: string | undefined;
             if (object !== null && typeof object === 'object') {
                 const linePrefix = `${contextFrame}${INDENT}`;
-                // sanitize() removes bidi overrides that the inspector prints unescaped
-                const objectFormatted = sanitize(inspect(object, { colors: this.colors, depth: this.objectDepth }));
                 const sendToLoki = this.loki?.active === true && options?.grafanaLoki?.doNotPush !== true;
                 if (this.logObjectSize || sendToLoki) objectJson = safeStringify(object, 0);
-                let output = `${linePrefix}${objectFormatted.replaceAll('\n', `\n${linePrefix}`)}\n`;
+                let sizeInfo = '';
                 if (this.logObjectSize) {
                     const objectInfo = sizeOf(objectJson!);
-                    output += `${linePrefix}${ansiCodes.gray}Object has "${objectInfo.chars}" characters with a total size of ${objectInfo.size} ${RESET}\n`;
+                    sizeInfo = `${linePrefix}${ansiCodes.gray}Object has "${objectInfo.chars}" characters with a total size of ${objectInfo.size} ${RESET}\n`;
                 }
-                if (context) this.pushToContext(context, output);
-                else this.write(output);
+                if (nativeObjects) parts = [`${output}${linePrefix}`, { object }, `\n${sizeInfo}`];
+                else {
+                    // sanitize() removes bidi overrides that the inspector prints unescaped
+                    const objectFormatted = sanitize(inspect(object, { colors: this.colors, depth: this.objectDepth }));
+                    output += `${linePrefix}${objectFormatted.replaceAll('\n', `\n${linePrefix}`)}\n${sizeInfo}`;
+                }
+            }
+
+            const chunk = parts ?? output;
+            if (chunk !== '') {
+                const level = outputLevel(type);
+                if (context) this.pushToContext(context, chunk, level);
+                else this.write(chunk, level);
             }
 
             // Push to GrafanaLoki (context lines are sent when the context is flushed)
             if (this.loki?.active && options?.grafanaLoki?.doNotPush !== true) {
-                const line = this.buildLokiLine(message ? stripAnsi(message) : undefined, objectJson, contextId, this.loki.maxLineBytes);
+                const line = buildLokiLine(message ? stripAnsi(message) : undefined, objectJson, contextId, this.loki.maxLineBytes);
                 const labels: GrafanaLokiLabels = { level: type, ...options?.grafanaLoki?.labels };
                 if (options?.grafanaLoki?.levelOverwrite) labels.level = options.grafanaLoki.levelOverwrite;
                 if (context) {
@@ -507,26 +593,6 @@ export class Loggify {
     }
 
     /**
-     * Builds the JSON log line for GrafanaLoki. A line above the size limit is shortened and stays valid JSON: first
-     * the object is replaced by its size, then the message is truncated.
-     */
-    private buildLokiLine(message: string | undefined, objectJson: string | undefined, contextId: string | symbol | undefined, maxBytes: number): string {
-        const contextPart = contextId !== undefined ? `,"contextId":${JSON.stringify(String(contextId))}` : '';
-        const build = (msg: string | undefined, obj: string | undefined) =>
-            `{${msg !== undefined ? `"message":${JSON.stringify(msg)}` : '"message":null'}${obj !== undefined ? `,"object":${obj}` : ''}${contextPart}}`;
-
-        let line = build(message, objectJson);
-        if (line.length * 3 <= maxBytes || Buffer.byteLength(line) <= maxBytes) return line;
-
-        const truncatedObject = objectJson !== undefined ? `{"truncated":true,"bytes":${Buffer.byteLength(objectJson)}}` : undefined;
-        line = build(message, truncatedObject);
-        if (Buffer.byteLength(line) <= maxBytes) return line;
-
-        const overhead = Buffer.byteLength(build('', truncatedObject)) + 64;
-        return build(truncateUtf8(message ?? '', Math.max(0, maxBytes - overhead)), truncatedObject);
-    }
-
-    /**
      * Renders a banner with a frame over the full width of the terminal. Long lines are wrapped by visible width;
      * styles continue on the next line and never leak into the frame.
      */
@@ -536,7 +602,7 @@ export class Loggify {
         const context = contextId !== undefined && contextId !== '' ? this.openContext(contextId, options!.context!) : undefined;
         const prefix = context?.mode === 'full' ? `${ansiOf(context.color)}║${RESET} ` : '';
 
-        const width = Math.max(10, (process.stdout.columns || 80) - (prefix ? 2 : 0));
+        const width = Math.max(10, terminalColumns() - (prefix ? 2 : 0));
         const frameStyle = ansiOf(options?.frame?.color ?? 'brightWhite') || ansiCodes.brightWhite;
         const border = `${frameStyle}│${RESET}`;
 
@@ -571,8 +637,8 @@ export class Loggify {
 
         lines.push(frameBottom);
         const output = `${prefix}${lines.join(`\n${prefix}`)}\n`;
-        if (context) this.pushToContext(context, output);
-        else this.write(output);
+        if (context) this.pushToContext(context, output, 'log');
+        else this.write(output, 'log');
     }
 
     /**
@@ -585,15 +651,15 @@ export class Loggify {
 
         // Capture inline (no helper frame) and only the frames that are needed; frame 1 is this method.
         // Node.js without source maps and with its default Error.prepareStackTrace uses the structured CallSite API
-        // (no formatting of the whole stack); Bun, and Node.js with source maps or a custom Error.prepareStackTrace,
-        // read the formatted stack so positions stay source-mapped.
+        // (no formatting of the whole stack, see useCallSites); Bun, browsers, and Node.js with source maps or a custom
+        // Error.prepareStackTrace read the formatted stack so positions stay source-mapped.
         // Error.prepareStackTrace and Error.stackTraceLimit are global: always restore them, even if capturing throws
         let frame: string | undefined;
         const previousLimit = Error.stackTraceLimit;
         const previousPrepare = Error.prepareStackTrace;
         try {
-            Error.stackTraceLimit = depth;
-            if (compatibilityMode && !process.sourceMapsEnabled && (previousPrepare === undefined || previousPrepare.name === 'ErrorPrepareStackTrace')) {
+            if (HAS_STACK_TRACE_LIMIT) Error.stackTraceLimit = depth;
+            if (compatibilityMode && useCallSites(previousPrepare)) {
                 Error.prepareStackTrace = returnCallSites;
                 Error.captureStackTrace(frameHolder);
                 const callSites = frameHolder.stack;
@@ -604,13 +670,15 @@ export class Loggify {
                 // A custom Error.prepareStackTrace may return anything: only a string is a readable stack
                 const stack: unknown = new Error().stack;
                 if (typeof stack === 'string') {
-                    // Line 0 is "Error", line n is frame n; the line is the cache key, parseFrame strips "at "
+                    // V8 and Bun: line 0 is "Error", line n is frame n. Firefox and Safari: no header, line n - 1 is
+                    // frame n. The line is the cache key, parseFrame strips "at "
                     let start = 0;
-                    for (let i = 0; i < depth; i++) {
+                    const skip = stack.startsWith('Error\n') ? depth : depth - 1;
+                    for (let i = 0; i < skip; i++) {
                         start = stack.indexOf('\n', start) + 1;
                         if (start === 0) break;
                     }
-                    if (start > 0) {
+                    if (start > 0 || skip === 0) {
                         const end = stack.indexOf('\n', start);
                         frame = stack.slice(start, end === -1 ? undefined : end);
                     }
@@ -619,7 +687,7 @@ export class Loggify {
         }
         finally {
             if (Error.prepareStackTrace !== previousPrepare) Error.prepareStackTrace = previousPrepare;
-            Error.stackTraceLimit = previousLimit;
+            if (HAS_STACK_TRACE_LIMIT) Error.stackTraceLimit = previousLimit;
         }
         if (frame === undefined) return null;
 
@@ -650,9 +718,9 @@ export class Loggify {
         if (this.loki?.active) for (const entry of context.loki) this.loki.enqueue(entry.line, entry.labels, entry.ts);
 
         const style = ansiOf(context.color);
-        const name = closeStyle(this.markup(context.title ?? `contextID: ${sanitizeInline(String(contextId))}`));
+        const name = closeStyle(this.markup(context.title ?? `contextId: ${sanitizeInline(String(contextId))}`));
         const duration = formatDuration(context.end - context.start);
-        let output = context.logs.join('');
+        let output = '';
 
         const frame = context.mode === 'full' ? `${style}║${RESET} ` : '';
         if (context.dropped > 0) output += `${frame}${ansiCodes.yellow}… ${context.dropped} log lines dropped (limit: ${this.maxLogsPerContext} lines / ${this.maxCharsPerContext} characters per context)${RESET}\n`;
@@ -664,13 +732,16 @@ export class Loggify {
         else if (context.mode === 'startEnd') {
             output += `${style}┌───────────────│ Context end: ${name}${RESET}\n${style}└───────────────> ${ansiCodes.magenta}Duration:${RESET} ${duration}\n`;
         }
-        this.write(output);
+        // The whole context is one write: one entry in the browser console, with the most severe method of its lines
+        if (context.native) this.write([...context.logs.flat(), output], context.level);
+        else this.write((context.logs as string[]).join('') + output, context.level);
     }
 
     /**
      * Flush specific context from log buffer will dump a specific log record set to the standard output and remove it
      * from log buffer. When a context ID is not found or does not exist anymore the function will log an error and
-     * return FALSE, else it will print the logs and return TRUE.
+     * return FALSE, else it will print the logs and return TRUE. A context whose lines were all filtered by the log
+     * level returns FALSE without an error (e.g. a request context with info lines and logLevel "minimal").
      * @param {String} contextId Unique ID to identify the context area that holds all relevant logs
      * @param {FlushOptions} options Options like discarding the logs and not render to console
      * @returns {Boolean} Returns FALSE when context ID cannot found in log buffer, otherwise will return TRUE
@@ -678,6 +749,7 @@ export class Loggify {
     flush(contextId: string | symbol, options?: FlushOptions): boolean {
         //! ContextId not found in LogBuffer
         if (!this.logBuffer.has(contextId)) {
+            if (this.filteredContexts.delete(contextId)) return false;
             this.console(`Context ID "[ansi:yellow]${String(contextId)}[ansi:reset]" does not exist in log buffer!`, 'error', { logLevel: 'off', grafanaLoki: { doNotPush: true } });
             return false;
         }

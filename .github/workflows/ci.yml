@@ -97,6 +97,21 @@ jobs:
           node smoke.mjs
           bun smoke.mjs
 
+      # Bundles the packed package like a browser application: the "browser" condition must select dist/browser.js
+      - name: Smoke test of the browser build (bundler resolution)
+        run: |
+          cd "$RUNNER_TEMP/consumer"
+          cat > client.mjs <<'JS'
+          import Loggify from '@pbrgld/loggify';
+          new Loggify({ initSilent: true }).console('browser bundle works', 'success');
+          JS
+          bun build client.mjs --target=browser --outfile=client.bundle.js
+          grep -q "browser build" client.bundle.js
+          if grep -qE "node:|writeSync|process\.stdout" client.bundle.js; then echo "server code in the browser bundle"; exit 1; fi
+
+      - name: Lint the package (publint)
+        run: npx --yes publint@0.3 --strict
+
       - name: Check that the package has no runtime dependencies
         run: |
           test "$(node -p "Object.keys(require('./package.json').dependencies ?? {}).length")" = "0"

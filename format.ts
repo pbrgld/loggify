@@ -5,7 +5,7 @@
  */
 import { ansiCodes } from './ansi.js';
 import { emojis } from './emojis.js';
-import { graphemes, stringWidth } from './runtime.js';
+import { byteLength, graphemes, stringWidth } from './runtime.js';
 import type { ObjectSizeResponse } from './types.js';
 
 /** ANSI reset code */
@@ -303,7 +303,7 @@ export function formatDuration(ms: number): string {
 
 /** Size information of a serialized value */
 export function sizeOf(serialized: string): ObjectSizeResponse {
-    const bytes = Buffer.byteLength(serialized, 'utf8');
+    const bytes = byteLength(serialized);
     let size: string;
     if (bytes < 1024) size = `${bytes} Bytes`;
     else if (bytes < 1024 * 1024) size = `${(bytes / 1024).toFixed(2)} KB`;
